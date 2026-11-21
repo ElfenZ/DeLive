@@ -2,20 +2,20 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import {
   Check,
   ChevronDown,
+  Copy,
   Eye,
   EyeOff,
   Key,
   Loader2,
-  Plus,
   RefreshCw,
   Search,
   Sparkles,
   Star,
-  Trash2,
 } from 'lucide-react'
 import { Switch } from '../ui'
+import { GlossaryEditor } from '../GlossaryEditor'
 import type { Translations } from '../../i18n'
-import type { AiFeatureKey, AiGlossaryEntry, AiPostProcessConfig, AiProviderProtocol, MeetingContextConfig } from '../../types'
+import type { AiFeatureKey, AiPostProcessConfig, AiProviderProtocol, MeetingContextConfig } from '../../types'
 import {
   fetchAvailableModels,
   invalidateAiEndpointModels,
@@ -23,7 +23,6 @@ import {
   resolveModelForFeature,
 } from '../../services/aiPostProcess'
 import { testCorrectionConnection } from '../../services/aiCorrection'
-import { generateId } from '../../utils/storage'
 
 interface AiPostProcessPanelProps {
   t: Translations
@@ -62,6 +61,9 @@ export function AiPostProcessPanel({
   const effectiveDefault = cfg.defaultModel?.trim() || cfg.model?.trim() || ''
   const selected = useMemo(() => cfg.selectedModels ?? [], [cfg.selectedModels])
   const glossary = useMemo(() => cfg.glossary ?? [], [cfg.glossary])
+  const legacyBackground = (meetingContextConfig.background ?? '').trim()
+  const [legacyCopied, setLegacyCopied] = useState(false)
+  const [legacyCopyFailed, setLegacyCopyFailed] = useState(false)
 
   const filteredModels = useMemo(() => {
     const all = cfg.availableModels ?? []
@@ -174,31 +176,10 @@ export function AiPostProcessPanel({
   )
 
   const updateGlossary = useCallback(
-    (entries: AiGlossaryEntry[]) => {
+    (entries: AiPostProcessConfig['glossary']) => {
       updateAiPostProcessConfig({ glossary: entries })
     },
     [updateAiPostProcessConfig],
-  )
-
-  const addGlossaryEntry = useCallback(() => {
-    updateGlossary([
-      ...glossary,
-      { id: generateId(), source: '', target: '', note: '', enabled: true },
-    ])
-  }, [glossary, updateGlossary])
-
-  const patchGlossaryEntry = useCallback(
-    (id: string, patch: Partial<AiGlossaryEntry>) => {
-      updateGlossary(glossary.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)))
-    },
-    [glossary, updateGlossary],
-  )
-
-  const deleteGlossaryEntry = useCallback(
-    (id: string) => {
-      updateGlossary(glossary.filter((entry) => entry.id !== id))
-    },
-    [glossary, updateGlossary],
   )
 
   return (
@@ -601,6 +582,22 @@ export function AiPostProcessPanel({
         </div>
       </section>
 
+      {/* Correction preferences */}
+      <section className="workspace-panel-muted p-4 space-y-3">
+        <label className="text-sm font-medium leading-none flex items-center gap-2">
+          <Sparkles className="w-3.5 h-3.5 text-muted-foreground" />
+          {t.settings.correctionGuidance}
+        </label>
+        <p className="text-xs text-muted-foreground">{t.settings.correctionGuidanceDesc}</p>
+        <textarea
+          value={meetingContextConfig.correctionGuidance}
+          onChange={(event) => updateMeetingContextConfig({ correctionGuidance: event.target.value })}
+          placeholder={t.settings.correctionGuidancePlaceholder}
+          rows={3}
+          className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        />
+      </section>
+
       <section className="workspace-panel-muted p-4 space-y-4">
         <div>
           <label className="text-sm font-medium leading-none flex items-center gap-2">
@@ -610,29 +607,31 @@ export function AiPostProcessPanel({
           <p className="mt-2 text-xs text-muted-foreground">{t.settings.meetingContextDesc}</p>
         </div>
 
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-muted-foreground">{t.settings.meetingBackground}</label>
-          <textarea
-            value={meetingContextConfig.background}
-            onChange={(event) => updateMeetingContextConfig({ background: event.target.value })}
-            placeholder={t.settings.meetingBackgroundPlaceholder}
-            rows={5}
-            className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          />
-          <p className="text-xs text-muted-foreground">{t.settings.meetingBackgroundDesc}</p>
-        </div>
-
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-muted-foreground">{t.settings.correctionGuidance}</label>
-          <textarea
-            value={meetingContextConfig.correctionGuidance}
-            onChange={(event) => updateMeetingContextConfig({ correctionGuidance: event.target.value })}
-            placeholder={t.settings.correctionGuidancePlaceholder}
-            rows={3}
-            className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          />
-          <p className="text-xs text-muted-foreground">{t.settings.correctionGuidanceDesc}</p>
-        </div>
+        {legacyBackground && (
+          <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+            <p className="text-xs font-medium text-foreground">{t.settings.legacyBackgroundTitle}</p>
+            <p className="text-xs text-muted-foreground">{t.settings.legacyBackgroundDesc}</p>
+            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-background px-2 py-1.5 text-xs text-muted-foreground">{legacyBackground}</p>
+            <button
+              type="button"
+              onClick={async () => {
+                setLegacyCopyFailed(false)
+                try {
+                  await navigator.clipboard.writeText(legacyBackground)
+                  setLegacyCopied(true)
+                  setTimeout(() => setLegacyCopied(false), 2000)
+                } catch {
+                  setLegacyCopyFailed(true)
+                }
+              }}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent"
+            >
+              {legacyCopied ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
+              {legacyCopied ? t.settings.legacyBackgroundCopied : t.settings.legacyBackgroundCopy}
+            </button>
+            {legacyCopyFailed && <p role="alert" className="text-xs text-destructive">{t.settings.legacyBackgroundCopyFailed}</p>}
+          </div>
+        )}
 
         <div className="grid gap-3 md:grid-cols-2">
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
@@ -744,89 +743,13 @@ export function AiPostProcessPanel({
         </div>
       </section>
 
-      {/* Correction glossary */}
-      <section className="workspace-panel-muted p-4 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <label className="text-sm font-medium leading-none flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-muted-foreground" />
-               {t.settings.correctionGlossaryTitle}
-            </label>
-            <p className="text-xs text-muted-foreground mt-2">
-              {t.settings.correctionGlossaryDesc}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={addGlossaryEntry}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {t.settings.correctionGlossaryAdd}
-          </button>
-        </div>
-
-        {glossary.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-            {t.settings.correctionGlossaryEmpty}
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {glossary.map((entry) => (
-              <div key={entry.id} className="space-y-2 rounded-lg bg-muted/50 p-2">
-                <div className="flex items-center justify-between gap-3 px-1">
-                  <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {entry.source?.trim()
-                      ? t.settings.correctionGlossaryMappingMode
-                      : t.settings.correctionGlossaryCandidateMode}
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {entry.source?.trim()
-                      ? t.settings.correctionGlossaryMappingHint
-                      : t.settings.correctionGlossaryCandidateHint}
-                  </span>
-                </div>
-                <div className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 sm:grid-cols-[auto_1fr_1fr_1fr_auto]">
-                <Switch
-                  checked={entry.enabled !== false}
-                  onChange={(val) => patchGlossaryEntry(entry.id, { enabled: val })}
-                  aria-label={isZh ? '启用词汇条目' : 'Enable glossary entry'}
-                />
-                <input
-                  type="text"
-                  value={entry.source || ''}
-                  onChange={(e) => patchGlossaryEntry(entry.id, { source: e.target.value })}
-                  placeholder={t.settings.correctionGlossarySourcePlaceholder}
-                  className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={entry.target}
-                  onChange={(e) => patchGlossaryEntry(entry.id, { target: e.target.value })}
-                  placeholder={t.settings.correctionGlossaryTargetPlaceholder}
-                  className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={entry.note || ''}
-                  onChange={(e) => patchGlossaryEntry(entry.id, { note: e.target.value })}
-                  placeholder={t.settings.correctionGlossaryNotePlaceholder}
-                  className="col-span-3 h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs sm:col-span-1"
-                />
-                <button
-                  type="button"
-                  onClick={() => deleteGlossaryEntry(entry.id)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                  title={isZh ? '删除' : 'Delete'}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {/* Global correction glossary */}
+      <GlossaryEditor
+        entries={glossary}
+        onChange={updateGlossary}
+        title={t.settings.correctionGlossaryTitle}
+        description={t.settings.correctionGlossaryDesc}
+      />
     </div>
   )
 }

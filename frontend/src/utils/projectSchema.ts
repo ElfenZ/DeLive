@@ -1,4 +1,5 @@
 import type { Tag, Topic, TranscriptSession } from '../types'
+import { MeetingContextValidationError, normalizeTopicContext } from './meetingContext'
 
 export type ReviewFolder = { kind: 'all' } | { kind: 'unclassified' } | { kind: 'topic'; topicId: string }
 
@@ -44,11 +45,14 @@ export function normalizeProjects(value: unknown): Topic[] {
     if (typeof project.id !== 'string' || !project.id.trim() || ids.has(project.id)) throw new Error('Invalid or duplicate project ID')
     if (typeof project.name !== 'string' || !project.name.trim()) throw new Error('Project name is required')
     ids.add(project.id)
+    const context = normalizeTopicContext(project.context)
+    if (context.errors.length) throw new MeetingContextValidationError(context.errors)
     return {
       id: project.id,
       name: project.name.trim(),
       emoji: typeof project.emoji === 'string' ? project.emoji : '',
       description: typeof project.description === 'string' ? project.description : undefined,
+      ...(project.context !== undefined ? { context: context.value } : {}),
       parentId: typeof project.parentId === 'string' && project.parentId ? project.parentId : undefined,
       archivedAt: typeof project.archivedAt === 'number' && Number.isFinite(project.archivedAt) ? project.archivedAt : undefined,
       createdAt: typeof project.createdAt === 'number' && Number.isFinite(project.createdAt) ? project.createdAt : 0,

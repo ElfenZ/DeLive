@@ -134,6 +134,9 @@ export interface CorrectedMarkdownSaveRequest {
 export type TranscriptDirectorySelection = { kind: 'default-transcript' } | { kind: 'project-transcript'; projectId: string }
 export type StorageDirectoryTarget = TranscriptDirectorySelection | { kind: 'media' }
 
+/** A natively selected directory held by the main process until a topic exists to bind it to. */
+export interface TranscriptDirectoryDraftResult { ok: boolean; token?: string; path?: string; code?: FileStorageErrorCode; error?: string }
+
 export function isSafeStorageId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 160
     && value !== '.' && value !== '..' && value !== '__proto__' && value !== 'constructor' && value !== 'prototype'

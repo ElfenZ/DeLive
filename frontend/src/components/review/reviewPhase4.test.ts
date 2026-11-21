@@ -16,7 +16,12 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         localStorage.setItem('delive_last_seen_version', ${JSON.stringify(version)});
         const now = Date.now(), today = new Date().toISOString().slice(0, 10), yesterday = new Date(now - 86400000).toISOString().slice(0, 10);
         const topic = (id, parentId) => ({ id, parentId, name: id, emoji: '', createdAt: now, updatedAt: now });
-        localStorage.setItem('desktoplive_topics', JSON.stringify([topic('UI Root'), topic('UI Child', 'UI Root'), topic('UI Other')]));
+        const rootTopic = topic('UI Root');
+        rootTopic.context = { background: 'UI parent domain facts', glossary: [
+          { id: 'ui-topic-term', target: 'UI Product', enabled: true },
+          { id: 'ui-disabled-term', target: 'UI Disabled', enabled: false },
+        ] };
+        localStorage.setItem('desktoplive_topics', JSON.stringify([rootTopic, topic('UI Child', 'UI Root'), topic('UI Other')]));
         const base = { createdAt: now, updatedAt: now, date: today, time: '09:00', transcript: 'UI transcript', status: 'completed' };
         const records = [
           { ...base, id: 'ui-summary', title: 'UI Summary', projectIds: ['UI Root', 'UI Child'], tagIds: ['tag-a'], postProcess: { status: 'success', summary: 'UI unique summary' } },
@@ -65,6 +70,7 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         const buttons = () => Array.from(document.querySelectorAll('button'));
         const button = text => buttons().find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text);
         const click = async text => { await wait(() => button(text), text); button(text).focus(); button(text).click(); await new Promise(resolve => setTimeout(resolve, 30)); };
+        const expand = async text => { if (button(text)?.getAttribute('aria-expanded') !== 'true') await click(text); };
         const records = () => Array.from(document.querySelectorAll('[role=button]'));
         const selectedTab = () => document.querySelector('[role=tab][aria-selected=true]')?.textContent;
         const panel = () => document.querySelector('[role=tabpanel]').textContent;
@@ -91,7 +97,10 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await click('Reset list width');
         await click('UI Root2');
         await wait(() => records().length === 2).catch(() => { throw new Error('parent scope not deduplicated: ' + document.body.innerText); });
-        await open('UI Summary'); assert(panel().includes('UI unique summary'), 'existing summary missing');
+        await open('UI Summary');
+        assert(button('AI Analysis').getAttribute('aria-expanded') === 'false', 'AI analysis should start collapsed');
+        assert(button('AI Correction').getAttribute('aria-expanded') === 'true', 'AI correction should start expanded');
+        await expand('AI Analysis'); assert(panel().includes('UI unique summary'), 'existing summary missing');
         const headerButtons = () => Array.from(document.querySelector('#session-review-title').closest('div.flex.items-center.justify-between').querySelectorAll('button'));
         const edit = headerButtons().find(button => (button.getAttribute('aria-label') || '').toLowerCase() === 'edit title');
         edit.focus(); edit.click();
@@ -109,12 +118,12 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await click('Transcript');
         assert(panel().includes('UI transcript') && panel().includes('UI missing speaker') && panel().includes('UI final segment') && panel().includes('Unknown speaker'), 'mixed speaker segment lost');
         assert(!buttons().some(b => b.title === 'Jump to timestamp'), 'non-functional timestamp button remained');
-        await click('Summary'); await click('AI Correction');
+        await click('Summary'); await expand('AI Correction');
         const candidate = () => button('Review candidate: transcript'); await wait(() => candidate()?.getAttribute('aria-pressed') === 'true', 'review initialized'); candidate().click();
         await click('Unselected 1');
         const replacement = document.querySelector('textarea[aria-label="Suggested replacement"]'); replacement.focus();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(replacement, 'transcript'); replacement.dispatchEvent(new Event('input', { bubbles: true }));
-        await click('Transcript'); await click('Summary'); await click('AI Correction');
+        await click('Transcript'); await click('Summary'); await expand('AI Correction');
         await click('Unselected 1');
         assert(candidate().getAttribute('aria-pressed') === 'false', 'deselection lost after tab unmount');
         assert(document.querySelector('textarea[aria-label="Suggested replacement"]').value === 'transcript', 'unsaved edit lost after unmount');
@@ -139,12 +148,14 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await wait(() => panel().includes('UI synthetic answer'), 'explicit Enter'); assert(requests === 1, 'Enter sent duplicate requests'); window.fetch = originalFetch;
         results.push('mixed speaker completeness, review retention, cancel protection, thread continuation and synthetic composition guards');
         await open('UI Pending');
+        await expand('AI Analysis');
         assert(!panel().includes('UI unique summary'), 'old summary leaked');
         assert(panel().includes('Generating'), 'pending summary not visible');
-        await click('UI Other1'); await wait(() => panel().includes('UI failure marker'), 'folder fallback'); assert(!panel().includes('Generating'), 'out-of-folder detail retained');
-        await open('UI Failed'); assert(panel().includes('UI failure marker'), 'failed summary fallback');
+        await click('UI Other1'); await expand('AI Analysis'); await wait(() => panel().includes('UI failure marker'), 'folder fallback'); assert(!panel().includes('Generating'), 'out-of-folder detail retained');
+        await open('UI Failed'); await expand('AI Analysis'); assert(panel().includes('UI failure marker'), 'failed summary fallback');
         await click('Unclassified1'); assert(records().length === 1 && !records()[0].textContent.includes('UI Orphan'), 'orphan counted unclassified');
         await open('UI Empty');
+        await expand('AI Analysis');
         assert(selectedTab() === 'Summary' && panel().includes('Generate AI Briefing'), 'empty summary has no action');
         await click('Transcript'); buttons().find(b => b.title === 'Open AI Panel').click();
         let sideRequests = 0; const originalSideFetch = window.fetch;
@@ -207,6 +218,16 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await selectTopic('UI Root'); assert(!topicPanel(), 'closed management panel reopened on browsing');
         buttons().find(b => b.getAttribute('aria-label') === 'Manage topic: UI Root').click();
         results.push('cross-topic directories, synchronized management/highlight and isolated late picker response');
+        await selectTopic('UI Child'); await click('Edit Topic');
+        const childDialog = document.querySelector('[role=dialog]');
+        const expandContext = childDialog.querySelector('details summary');
+        assert(expandContext, 'topic context expander missing: ' + childDialog.innerText);
+        expandContext.click();
+        await new Promise(resolve => setTimeout(resolve, 30));
+        const childBackground = childDialog.querySelector('#topic-background');
+        assert(childBackground && childBackground.value === '', 'inherited background was copied into child');
+        assert(childDialog.textContent.includes('UI Root'), 'inherited context source was not shown');
+        await click('Cancel'); await selectTopic('UI Root');
         await click('Edit Topic');
         const dialog = document.querySelector('[role=dialog]');
         const dialogControls = Array.from(dialog.querySelectorAll('button,input,textarea,select')).filter(control => !control.disabled && control.getClientRects().length);
@@ -214,7 +235,12 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         assert(document.activeElement === dialogControls[dialogControls.length - 1], 'topic dialog focus escaped');
         const nameInput = dialog.querySelector('input');
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, 'UI Renamed Root'); nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const topicBackground = dialog.querySelector('#topic-background');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(topicBackground, 'UI updated domain facts'); topicBackground.dispatchEvent(new Event('input', { bubbles: true }));
         await click('Save'); assert(button('UI Renamed Root2'), 'rename lost folder membership');
+        const savedContext = JSON.parse(localStorage.getItem('desktoplive_topics')).find(topic => topic.id === 'UI Root').context;
+        assert(savedContext.background === 'UI updated domain facts' && savedContext.glossary.length === 2 && savedContext.glossary.some(term => term.enabled === false), 'topic context/disabled terms were not persisted');
+        results.push('topic context: inherited source, editable facts and persisted disabled terms');
         await click('Archive topic'); await click('Archived'); assert(button('UI Renamed Root2'), 'archived topic inaccessible');
         await click('Restore topic'); results.push('archive view and restore');
         await click('Settings');
@@ -270,6 +296,17 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         button('Choose folder').focus(); button('Choose folder').click(); await new Promise(resolve => setTimeout(resolve, 50));
         if (!document.querySelector('[role=dialog][aria-label=Folders]')) throw new Error('folder drawer missing');
         const darkBackground = drawerBackground('dark');
+        const manageRoot = document.querySelector('button[aria-label="Manage topic: UI Renamed Root"]');
+        if (!manageRoot) throw new Error('narrow topic management missing');
+        manageRoot.click(); await new Promise(resolve => setTimeout(resolve, 50));
+        button('Edit Topic').click(); await new Promise(resolve => setTimeout(resolve, 50));
+        const topicDialog = document.querySelector('[role=dialog][aria-labelledby=topic-dialog-title]');
+        const background = topicDialog?.querySelector('#topic-background');
+        if (!background) throw new Error('narrow topic context editor missing');
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (topicDialog.getBoundingClientRect().width > innerWidth || topicDialog.scrollWidth > topicDialog.clientWidth + 1) throw new Error('narrow topic context dialog overflow');
+        Array.from(topicDialog.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel').click();
+        await new Promise(resolve => setTimeout(resolve, 50));
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 50));
         if (document.querySelector('[role=dialog][aria-label=Folders]') || document.activeElement !== button('Choose folder')) throw new Error('drawer Escape/focus restore failed: ' + document.activeElement?.outerHTML);
         button('Switch to light mode').click();
@@ -358,8 +395,8 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await win.webContents.executeJavaScript(${JSON.stringify(seed)});
         await win.loadFile(${JSON.stringify(path.join(workspace, 'frontend/dist/index.html'))});
         if (process.env.DELIVE_REVIEW_CAPTURE_DIR) win.showInactive();
-        const result = await win.webContents.executeJavaScript(${JSON.stringify(interactions)});
-        const resize = await win.webContents.executeJavaScript(${JSON.stringify(layout)});
+        const result = await win.webContents.executeJavaScript(${JSON.stringify(interactions)}).catch(error => { throw new Error('Desktop interactions: ' + error.message); });
+        const resize = await win.webContents.executeJavaScript(${JSON.stringify(layout)}).catch(error => { throw new Error('Desktop resize: ' + error.message); });
         win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(resize.x), y: Math.round(resize.y) });
         win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', x: Math.round(resize.x), y: Math.round(resize.y), clickCount: 1 });
         win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(resize.x + 50), y: Math.round(resize.y) });
@@ -371,7 +408,7 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         if (process.env.DELIVE_REVIEW_CAPTURE_DIR) fs.writeFileSync(require('path').join(process.env.DELIVE_REVIEW_CAPTURE_DIR, 'review-settings-desktop-dark.png'), (await win.webContents.capturePage()).toPNG());
         const deleted = await win.webContents.executeJavaScript(${JSON.stringify(deletion)});
         win.setSize(700, 850);
-        const mobile = await win.webContents.executeJavaScript(${JSON.stringify(narrow)});
+        const mobile = await win.webContents.executeJavaScript(${JSON.stringify(narrow)}).catch(error => { throw new Error('Narrow interactions: ' + error.message); });
         await win.webContents.executeJavaScript('(async () => { await new Promise(resolve=>setTimeout(resolve,500)); })()');
         if (process.env.DELIVE_REVIEW_CAPTURE_DIR) fs.writeFileSync(require('path').join(process.env.DELIVE_REVIEW_CAPTURE_DIR, 'review-settings-narrow.png'), (await win.webContents.capturePage()).toPNG());
         await win.loadFile(${JSON.stringify(path.join(workspace, 'frontend/dist/index.html'))});

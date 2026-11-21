@@ -117,6 +117,36 @@ describe('narrow local directory IPC', () => {
     expect(stored).not.toContain(injected.replace(/\\/g, '\\\\'))
   })
 
+  it('holds a natively picked topic directory behind a one-time token and binds it only to a valid project id', async () => {
+    const { map, sender, widget } = await handlers()
+    const { getFileStorageService } = await import('../../electron/fileStorage')
+    const service = getFileStorageService()
+    const selected = path.join(root, 'topic-export')
+    const injected = path.join(root, 'renderer-injected-topic')
+    await fs.promises.mkdir(selected)
+    await fs.promises.mkdir(injected)
+    await expect(map.get('pick-transcript-directory-draft')!({ sender: widget })).rejects.toThrow(/main window/)
+    electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    await expect(map.get('pick-transcript-directory-draft')!({ sender })).resolves.toBeNull()
+
+    electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [selected] })
+    const before = await service.getConfiguration()
+    const picked = await map.get('pick-transcript-directory-draft')!({ sender }, injected) as { ok: boolean; token: string; path: string }
+    expect(picked).toMatchObject({ ok: true, path: selected })
+    expect(await service.getConfiguration()).toEqual(before)
+
+    await expect(map.get('bind-transcript-directory-draft')!({ sender: widget }, picked.token, 'topic1')).rejects.toThrow(/main window/)
+    await expect(map.get('bind-transcript-directory-draft')!({ sender }, picked.token, '../outside')).resolves.toMatchObject({ ok: false, code: 'FILE_STORAGE_INVALID' })
+    await expect(map.get('bind-transcript-directory-draft')!({ sender }, injected, 'topic1')).resolves.toMatchObject({ ok: false, code: 'FILE_STORAGE_MISSING' })
+    expect((await service.getConfiguration()).projectTranscriptDirectories).toEqual({})
+
+    const bound = await map.get('bind-transcript-directory-draft')!({ sender }, picked.token, 'topic1') as { ok: boolean; status: { configuration: { projectTranscriptDirectories: Record<string, string>; defaultTranscriptDirectory?: string } } }
+    expect(bound.ok).toBe(true)
+    expect(bound.status.configuration.projectTranscriptDirectories).toEqual({ topic1: selected })
+    expect(bound.status.configuration.defaultTranscriptDirectory).toBeUndefined()
+    await expect(map.get('bind-transcript-directory-draft')!({ sender }, picked.token, 'topic2')).resolves.toMatchObject({ ok: false, code: 'FILE_STORAGE_MISSING' })
+  })
+
   it('requires native confirmation to switch roots and a separate confirmation to clean old copies', async () => {
     const { map, sender } = await handlers()
     const sourceDirectory = path.join(electron.userData, 'media', 'record1')

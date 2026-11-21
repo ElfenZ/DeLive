@@ -387,13 +387,15 @@ describe('sessionSchema', () => {
     expect(invalidCombination.autoPostProcessWorkflow).toBeUndefined()
   })
 
-  it('round-trips credential-free meeting and Soniox recognition snapshots', () => {
+  it('round-trips credential-free v2 meeting and Soniox recognition snapshots', () => {
     const normalized = normalizeTranscriptSession({
       id: 'context-session', title: 'Context', date: '2026-07-19', time: '10:00',
       createdAt: 1, updatedAt: 2, transcript: 'content',
       meetingContext: {
-        schemaVersion: 1,
-        background: 'Developer meeting',
+        schemaVersion: 2,
+        topicBackgrounds: [
+          { topicId: 'child', topicName: 'Child topic', resolvedFromId: 'parent', background: 'Parent meeting background' },
+        ],
         correctionGuidance: 'Keep DeLive case',
         useForAiCorrection: true,
         useForSoniox: true,
@@ -413,11 +415,16 @@ describe('sessionSchema', () => {
           endpointSensitivity: 0,
           maxEndpointDelayMs: 1500,
           endpointLatencyAdjustmentLevel: 2,
-          context: { text: 'Developer meeting', terms: ['TypeScript'] },
+          context: { text: '[Child topic]\nParent meeting background', terms: ['TypeScript'] },
           api_key: 'must-also-be-dropped',
         },
       } as never,
     })
+    expect(normalized.meetingContext?.schemaVersion).toBe(2)
+    expect(normalized.meetingContext?.topicBackgrounds).toEqual([
+      { topicId: 'child', topicName: 'Child topic', resolvedFromId: 'parent', background: 'Parent meeting background' },
+    ])
+    expect(normalized.meetingContext).not.toHaveProperty('background')
     expect(normalized.meetingContext?.glossary).toEqual([
       { id: 'term', target: 'TypeScript', enabled: true },
     ])
@@ -425,8 +432,106 @@ describe('sessionSchema', () => {
       endpointSensitivity: 0,
       maxEndpointDelayMs: 1500,
       endpointLatencyAdjustmentLevel: 2,
-      context: { text: 'Developer meeting', terms: ['TypeScript'] },
+      context: { text: '[Child topic]\nParent meeting background', terms: ['TypeScript'] },
     }))
     expect(JSON.stringify(normalized.recognitionConfig)).not.toContain('must-be-dropped')
+    expect(normalizeTranscriptSession(JSON.parse(JSON.stringify(normalized)))).toEqual(normalized)
+  })
+
+  it('migrates legacy v1 meeting snapshots into a single labeled topic background', () => {
+    const normalized = normalizeTranscriptSession({
+      id: 'legacy-context-session', title: 'Legacy context', date: '2026-07-19', time: '10:00',
+      createdAt: 1, updatedAt: 2, transcript: 'content',
+      meetingContext: {
+        schemaVersion: 1,
+        background: 'Legacy global background',
+        correctionGuidance: 'Legacy guidance',
+        useForAiCorrection: true,
+        useForSoniox: true,
+        glossary: [{ id: 'legacy', source: 'difine', target: 'Dify' }],
+      } as never,
+    })
+    expect(normalized.meetingContext?.schemaVersion).toBe(2)
+    expect(normalized.meetingContext?.topicBackgrounds).toEqual([
+      { topicId: '', topicName: 'Legacy background', resolvedFromId: '', background: 'Legacy global background' },
+    ])
+    expect(normalized.meetingContext).not.toHaveProperty('background')
+    expect(normalized.meetingContext?.correctionGuidance).toBe('Legacy guidance')
+    expect(normalized.meetingContext?.useForSoniox).toBe(true)
+    expect(normalized.meetingContext?.glossary).toEqual([
+      { id: 'legacy', source: 'difine', target: 'Dify', enabled: true },
+    ])
+  })
+
+  it('drops invalid topic background entries and records no stray legacy background', () => {
+    const normalized = normalizeTranscriptSession({
+      id: 'invalid-context-session', title: 'Invalid context', date: '2026-07-19', time: '10:00',
+      createdAt: 1, updatedAt: 2, transcript: 'content',
+      meetingContext: {
+        schemaVersion: 2,
+        topicBackgrounds: [
+          { topicId: 'ok', topicName: 'Ok', resolvedFromId: 'ok', background: '  Valid background  ' },
+          { topicId: 'empty', topicName: 'Empty', resolvedFromId: 'empty', background: '   ' },
+          { topicId: 'wrong', topicName: 'Wrong', resolvedFromId: 'wrong', background: 42 },
+          'not-an-object',
+        ],
+        correctionGuidance: '',
+        useForAiCorrection: false,
+        useForSoniox: false,
+        glossary: [],
+      } as never,
+    })
+    expect(normalized.meetingContext?.topicBackgrounds).toEqual([
+      { topicId: 'ok', topicName: 'Ok', resolvedFromId: 'ok', background: 'Valid background' },
+    ])
+    expect(normalized.meetingContext).not.toHaveProperty('background')
+  })
+
+  it('round-trips correction snapshots with topic backgrounds and keeps legacy background for compatibility', () => {
+    const draftBase = {
+      runId: 'run', revision: 1, trigger: 'manual-review', mode: 'review', status: 'queued',
+      baseTranscriptHash: 'hash', requestedAt: 1, updatedAt: 2, shards: [],
+      proposedPatches: [], rejectedPatches: [],
+    }
+    const configBase = {
+      model: 'm', baseUrl: 'http://localhost/v1', promptLanguage: 'zh', promptVersion: 'patch-v3-topic-context',
+      schemaVersion: '2', structuredOutput: 'prompt-json', temperature: 0.1, glossary: [],
+      background: '', correctionGuidance: 'Keep case', chunkSize: 4000, contextSize: 500,
+      concurrency: 1, safetyLimits: { maxPatchTextLength: 1000, maxPatchesPerShard: 100, maxCumulativeEditRatio: 0.2, maxNetLengthChangeRatio: 0.1 },
+      credentialRef: 'ai-post-process',
+    }
+    const withTopics = normalizeTranscriptSession({
+      id: 'correction-topic-snapshot', title: 'Topic snapshot', date: '2026-07-19', time: '10:00',
+      createdAt: 1, updatedAt: 2, transcript: 'content',
+      correction: {
+        status: 'detecting', mode: 'review',
+        draft: {
+          ...draftBase,
+          config: {
+            ...configBase,
+            topicBackgrounds: [
+              { topicId: 'topic-1', topicName: 'Topic 1', resolvedFromId: 'topic-1', background: 'Topic one background' },
+            ],
+          },
+        },
+      },
+    } as never)
+    expect(withTopics.correction?.draft?.config.topicBackgrounds).toEqual([
+      { topicId: 'topic-1', topicName: 'Topic 1', resolvedFromId: 'topic-1', background: 'Topic one background' },
+    ])
+
+    const legacy = normalizeTranscriptSession({
+      id: 'correction-legacy-snapshot', title: 'Legacy snapshot', date: '2026-07-19', time: '10:00',
+      createdAt: 1, updatedAt: 2, transcript: 'content',
+      correction: {
+        status: 'detecting', mode: 'review',
+        draft: {
+          ...draftBase,
+          config: { ...configBase, promptVersion: 'patch-v2-context', background: 'Old plain background' },
+        },
+      },
+    } as never)
+    expect(legacy.correction?.draft?.config.background).toBe('Old plain background')
+    expect(legacy.correction?.draft?.config).not.toHaveProperty('topicBackgrounds')
   })
 })

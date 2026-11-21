@@ -510,12 +510,18 @@ export class FileStorageService {
     } catch (error) { return { path: directory, available: false, writable: false, error: error instanceof Error ? error.message : String(error) } }
   }
 
-  async configureTranscriptDirectory(selectedDirectory: string, projectId?: string): Promise<LocalFileStatus> {
-    if (projectId !== undefined) assertSessionId(projectId)
+  /** Validates a natively selected directory without recording any grant or configuration. */
+  async validateTranscriptDirectoryCandidate(selectedDirectory: string): Promise<string> {
     await assertSafeDirectory(selectedDirectory)
     const canonical = await fs.promises.realpath(selectedDirectory)
     const status = await this.directoryStatus(canonical, false)
     if (!status.writable) throw new FileStorageError('FILE_STORAGE_UNAVAILABLE', status.error || 'Selected directory is not writable')
+    return canonical
+  }
+
+  async configureTranscriptDirectory(selectedDirectory: string, projectId?: string): Promise<LocalFileStatus> {
+    if (projectId !== undefined) assertSessionId(projectId)
+    const canonical = await this.validateTranscriptDirectoryCandidate(selectedDirectory)
     const stat = await fs.promises.lstat(canonical, { bigint: true })
     await this.mutate((state) => {
       state.grants[comparePath(canonical)] = { path: canonical, dev: String(stat.dev), ino: String(stat.ino), birthtimeMs: Number(stat.birthtimeMs) }

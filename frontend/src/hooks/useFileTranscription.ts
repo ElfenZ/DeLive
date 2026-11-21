@@ -69,6 +69,7 @@ import {
   type VolcUtterance,
 } from '../utils/volcFileApi'
 import { parseSonioxConfig } from '../utils/sonioxConfig'
+import { shouldSplitSameSpeakerRun } from '../utils/transcriptState'
 
 /* ─── Soniox result conversion ──────────────────────────────── */
 
@@ -84,7 +85,7 @@ function sonioxTokenToStoredToken(t: SonioxTranscriptToken): TranscriptTokenData
   }
 }
 
-function buildSegmentsFromTokens(tokens: TranscriptTokenData[]): TranscriptSegment[] {
+export function buildFileSegmentsFromTokens(tokens: TranscriptTokenData[]): TranscriptSegment[] {
   if (tokens.length === 0) return []
   const segments: TranscriptSegment[] = []
   let currentSegment: TranscriptSegment = {
@@ -97,12 +98,14 @@ function buildSegmentsFromTokens(tokens: TranscriptTokenData[]): TranscriptSegme
 
   for (const token of tokens) {
     const speakerChanged = token.speaker && token.speaker !== currentSegment.speakerId
-    if (speakerChanged && currentSegment.text.trim()) {
+    const runTooLong = !speakerChanged
+      && shouldSplitSameSpeakerRun(currentSegment.text, currentSegment.endMs, token.startMs)
+    if ((speakerChanged || runTooLong) && currentSegment.text.trim()) {
       segments.push({ ...currentSegment, text: currentSegment.text.trim() })
       currentSegment = {
         text: '',
         startMs: token.startMs,
-        speakerId: token.speaker,
+        speakerId: speakerChanged ? token.speaker : currentSegment.speakerId,
         language: token.language,
         isFinal: true,
       }
@@ -229,7 +232,7 @@ async function executeSoniox(
 
     const storedTokens = result.tokens.map(sonioxTokenToStoredToken)
     const transcript = storedTokens.map((t) => t.text).join('')
-    const segments = buildSegmentsFromTokens(storedTokens)
+    const segments = buildFileSegmentsFromTokens(storedTokens)
     const speakers = extractSpeakers(storedTokens)
     const durationMs = storedTokens.length > 0 ? (storedTokens[storedTokens.length - 1].endMs ?? 0) : 0
     return { transcript, tokens: storedTokens, segments, speakers, durationMs }
@@ -386,7 +389,7 @@ function elevenlabsWordsToTokens(words: ElevenLabsWord[]): TranscriptTokenData[]
     }))
 }
 
-function elevenlabsWordsToSegments(words: ElevenLabsWord[]): TranscriptSegment[] {
+export function elevenlabsWordsToSegments(words: ElevenLabsWord[]): TranscriptSegment[] {
   const segments: TranscriptSegment[] = []
   let current: TranscriptSegment | null = null
 
@@ -395,8 +398,11 @@ function elevenlabsWordsToSegments(words: ElevenLabsWord[]): TranscriptSegment[]
 
     const speakerId = w.speaker_id ?? undefined
     const speakerChanged = current && speakerId !== current.speakerId
+    const startMs = w.start != null ? Math.round(w.start * 1000) : undefined
+    const runTooLong = Boolean(current) && !speakerChanged
+      && shouldSplitSameSpeakerRun(current!.text, current!.endMs, startMs)
 
-    if (!current || speakerChanged) {
+    if (!current || speakerChanged || runTooLong) {
       if (current && current.text.trim()) {
         segments.push({ ...current, text: current.text.trim() })
       }

@@ -635,7 +635,10 @@ function normalizeCorrectionConfig(value: unknown): CorrectionConfigSnapshot | n
     structuredOutput,
     temperature: getNumber(value.temperature) ?? 0.1,
     glossary,
-    background: context.background,
+    background: context.background || '',
+    ...(Array.isArray(value.topicBackgrounds) ? {
+      topicBackgrounds: normalizeMeetingContextSnapshot({ schemaVersion: 2, topicBackgrounds: value.topicBackgrounds }).value.topicBackgrounds,
+    } : {}),
     correctionGuidance: context.correctionGuidance,
     chunkSize,
     contextSize,

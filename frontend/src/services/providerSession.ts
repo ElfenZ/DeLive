@@ -152,8 +152,7 @@ export class ProviderSessionManager {
 
     const providerConfig = settings.providerConfigs?.[vendorId]
     const effectiveMeetingContext = meetingContext ?? resolveMeetingContextSnapshot(
-      settings.meetingContext,
-      settings.aiPostProcess?.glossary,
+      [], [], settings,
     )
     const baseConnectConfig = buildProviderConnectConfig(providerInfo, providerConfig, settings)
     const connectConfig: ProviderConfig = vendorId === 'soniox'

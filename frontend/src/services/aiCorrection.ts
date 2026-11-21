@@ -17,7 +17,8 @@ import {
   parseModelCorrectionResponse,
 } from '../utils/correctionPatch'
 import { resolveModelForFeature } from './aiPostProcess'
-import { normalizeGlossaryEntries, resolveMeetingContextSnapshot } from '../utils/meetingContext'
+import { MAX_CORRECTION_REFERENCE_CHARACTERS, normalizeGlossaryEntries, resolveMeetingContextSnapshot } from '../utils/meetingContext'
+export { MAX_CORRECTION_REFERENCE_CHARACTERS } from '../utils/meetingContext'
 import {
   buildAiCompletionBody,
   createAiRequestContext,
@@ -34,14 +35,13 @@ import {
 
 const DEFAULT_AI_BASE_URL = 'http://127.0.0.1:11434/v1'
 const DEFAULT_PROMPT_LANGUAGE: NonNullable<AiPostProcessConfig['promptLanguage']> = 'zh'
-const CORRECTION_PROMPT_VERSION = 'patch-v2-context'
+const CORRECTION_PROMPT_VERSION = 'patch-v3-topic-context'
 const CORRECTION_SCHEMA_VERSION = '2'
 const DEFAULT_FIRST_BYTE_TIMEOUT_MS = 120_000
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
 const DEFAULT_ABSOLUTE_TIMEOUT_MS = 10 * 60_000
 const DEFAULT_MAX_ATTEMPTS = 3
 const MAX_CORRECTION_RESPONSE_BYTES = 5 * 1024 * 1024
-export const MAX_CORRECTION_REFERENCE_CHARACTERS = 16_000
 
 export type CorrectionRequestErrorCode =
   | 'aborted'
@@ -163,8 +163,7 @@ export function createCorrectionConfigSnapshot(
 
   const advanced = config.correctionAdvanced
   const context = meetingContext ?? resolveMeetingContextSnapshot(
-    settings.meetingContext,
-    config.glossary,
+    [], [], settings,
   )
   const useContext = context.useForAiCorrection
   const transport = config.enableStreaming === false ? 'json' : 'sse'
@@ -193,7 +192,8 @@ export function createCorrectionConfigSnapshot(
     structuredOutput,
     temperature: 0.1,
     glossary: useContext ? normalizeAiCorrectionGlossary(context.glossary) : [],
-    background: useContext ? context.background : '',
+    background: '',
+    topicBackgrounds: useContext ? structuredClone(context.topicBackgrounds) : [],
     correctionGuidance: useContext ? context.correctionGuidance : '',
     chunkSize: advanced?.chunkSize || DEFAULT_CORRECTION_CHUNK_SIZE,
     contextSize: advanced?.contextSize ?? DEFAULT_CORRECTION_CONTEXT_SIZE,
@@ -249,7 +249,7 @@ function stringifyPromptData(value: unknown): string {
 
 function buildContextBlock(
   label: 'MEETING_BACKGROUND_JSON' | 'CORRECTION_GUIDANCE_JSON',
-  value: string,
+  value: unknown,
 ): string {
   if (!value) return ''
   return `<${label}>\n${stringifyPromptData(value)}\n</${label}>`
@@ -259,18 +259,26 @@ function buildReferenceBlocks(
   snapshot: CorrectionConfigSnapshot,
   glossary: AiGlossaryEntry[],
 ): string[] {
-  const candidates = [
-    buildGlossaryBlock(glossary, snapshot.promptLanguage),
-    buildContextBlock('MEETING_BACKGROUND_JSON', snapshot.background),
-    buildContextBlock('CORRECTION_GUIDANCE_JSON', snapshot.correctionGuidance),
-  ].filter(Boolean)
   const blocks: string[] = []
   let remaining = MAX_CORRECTION_REFERENCE_CHARACTERS
-  for (const block of candidates) {
-    if (block.length > remaining) continue
+  const addBlock = (block: string) => {
+    if (!block || block.length > remaining) return
     blocks.push(block)
     remaining -= block.length
   }
+  addBlock(buildGlossaryBlock(glossary, snapshot.promptLanguage))
+  // Add complete topic blocks only; long multi-topic meetings must not lose all background.
+  if (snapshot.topicBackgrounds) {
+    const backgrounds: { topic: string; background: string }[] = []
+    for (const item of snapshot.topicBackgrounds) {
+      const next = [...backgrounds, { topic: item.topicName, background: item.background }]
+      if (buildContextBlock('MEETING_BACKGROUND_JSON', next).length <= remaining) backgrounds.push(next[next.length - 1])
+    }
+    if (backgrounds.length) addBlock(buildContextBlock('MEETING_BACKGROUND_JSON', backgrounds))
+  } else {
+    addBlock(buildContextBlock('MEETING_BACKGROUND_JSON', snapshot.background))
+  }
+  addBlock(buildContextBlock('CORRECTION_GUIDANCE_JSON', snapshot.correctionGuidance))
   return blocks
 }
 

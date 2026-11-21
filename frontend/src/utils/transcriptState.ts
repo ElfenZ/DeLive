@@ -108,6 +108,29 @@ export function buildSpeakersFromTokens(tokens: TranscriptToken[]): TranscriptSp
   return Array.from(speakers.values())
 }
 
+// A same-speaker, same-language run is split further only at a sentence end, so a
+// correction patch rarely straddles a boundary. Without this, a provider that never
+// changes speaker (or returns none) yields one segment for the whole recording.
+const SEGMENT_SPLIT_GAP_MS = 2_000
+const SEGMENT_SPLIT_MIN_CHARS = 300
+const SENTENCE_END_PATTERN = /[。！？!?.…]['"”’)）」』]*$/
+
+export function shouldSplitSameSpeakerRun(
+  text: string,
+  endMs: number | undefined,
+  nextStartMs: number | undefined,
+): boolean {
+  if (!SENTENCE_END_PATTERN.test(text.trimEnd())) {
+    return false
+  }
+  if (text.length >= SEGMENT_SPLIT_MIN_CHARS) {
+    return true
+  }
+  return endMs !== undefined
+    && nextStartMs !== undefined
+    && nextStartMs - endMs >= SEGMENT_SPLIT_GAP_MS
+}
+
 export function buildSegmentsFromTokens(tokens: TranscriptToken[]): TranscriptSegment[] {
   const segments: TranscriptSegment[] = []
   let currentSegment: TranscriptSegment | null = null
@@ -132,7 +155,7 @@ export function buildSegmentsFromTokens(tokens: TranscriptToken[]): TranscriptSe
     const sameSpeaker = currentSegment.speakerId === token.speaker
     const sameLanguage = currentSegment.language === token.language
 
-    if (sameSpeaker && sameLanguage) {
+    if (sameSpeaker && sameLanguage && !shouldSplitSameSpeakerRun(currentSegment.text, currentSegment.endMs, token.startMs)) {
       currentSegment.text += token.text
       currentSegment.endMs = token.endMs ?? currentSegment.endMs
       continue

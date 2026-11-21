@@ -13,9 +13,9 @@ import { buildProviderConnectConfig, isProviderConfigured } from '../utils/provi
 import { getProviderName, getProviderDescription } from '../utils/providerI18n'
 import { getProviderLogo } from './icons/getProviderLogo'
 import type { FileTranscriptionConfig } from '../types/fileTranscription'
-import type { MeetingContextOverride, RecognitionConfigSnapshot } from '../types'
-import { MeetingContextEditor } from './MeetingContextEditor'
-import { getDefaultSettings } from '../utils/storageShared'
+import type { RecognitionConfigSnapshot } from '../types'
+import { TopicContextSummary } from './TopicContextSummary'
+import { useTopicStore } from '../stores/topicStore'
 import { resolveMeetingContextSnapshot } from '../utils/meetingContext'
 import { createSonioxRecognitionSnapshot, parseSonioxConfig } from '../utils/sonioxConfig'
 import type { MediaArchivedAudio } from '../../../shared/electronApi'
@@ -38,7 +38,6 @@ export function FileTranscriptionView() {
     return 'soniox'
   })
   const [isOpen, setIsOpen] = useState(false)
-  const [meetingContextOverride, setMeetingContextOverride] = useState<MeetingContextOverride>({ mode: 'inherit' })
   const [managedAudios, setManagedAudios] = useState<MediaArchivedAudio[]>([])
   const [managedAudioErrors, setManagedAudioErrors] = useState<string[]>([])
 
@@ -91,10 +90,9 @@ export function FileTranscriptionView() {
       languageHints = rawHints.split(',').map(s => s.trim()).filter(Boolean)
     }
 
+    const selection = useTopicStore.getState()
     const meetingContext = resolveMeetingContextSnapshot(
-      settings.meetingContext,
-      settings.aiPostProcess?.glossary,
-      meetingContextOverride,
+      selection.topics, selection.activeProjectIds, settings, selection.defaultSaveProjectId,
     )
     let recognitionConfig: RecognitionConfigSnapshot = {
       schemaVersion: 1,
@@ -130,7 +128,7 @@ export function FileTranscriptionView() {
       meetingContext,
       recognitionConfig,
     }
-  }, [meetingContextOverride, providerConfig, selectedProviderId, settings.aiPostProcess?.glossary, settings.meetingContext])
+  }, [providerConfig, selectedProviderId, settings])
 
   const handleFilesSelected = useCallback((files: File[]) => {
     const config = buildConfig()
@@ -140,7 +138,6 @@ export function FileTranscriptionView() {
         console.error('[FileTranscription] Submit failed:', err)
       })
     }
-    setMeetingContextOverride({ mode: 'inherit' })
   }, [buildConfig, submitFile])
 
   const handleRetry = useCallback((jobId: string) => {
@@ -373,24 +370,9 @@ export function FileTranscriptionView() {
           </div>
         )}
 
-        {hasApiKey && !isProcessing && (
-          <details className="rounded-xl border border-border/70 bg-muted/20 p-4">
-            <summary className="cursor-pointer text-sm font-semibold text-foreground">
-              {t.settings.oneShotContextTitle}
-            </summary>
-            <div className="pt-4">
-              <MeetingContextEditor
-                t={t}
-                globalConfig={settings.meetingContext || getDefaultSettings().meetingContext!}
-                value={meetingContextOverride}
-                onChange={setMeetingContextOverride}
-              />
-            </div>
-          </details>
-        )}
-
         {/* Drop Zone */}
         <TopicPicker />
+        {hasApiKey && !isProcessing && <TopicContextSummary providerId={selectedProviderId} />}
         <FileDropZone
           onFilesSelected={handleFilesSelected}
           disabled={!hasApiKey || isProcessing}

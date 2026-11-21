@@ -14,7 +14,7 @@ import { CaptureManager, type CaptureAudioOptions } from '../services/captureMan
 import { CaptionBridge } from '../services/captionBridge'
 import { ProviderSessionManager, type ProviderSetup } from '../services/providerSession'
 import type { ASRVendor, ProviderConfig } from '../types/asr'
-import type { MeetingContextOverride, ProviderConfigData, TranscriptSourceMeta } from '../types'
+import type { ProviderConfigData, TranscriptSourceMeta } from '../types'
 import { buildPcmWavBlob } from '../utils/pcmWav'
 import { AudioProcessor } from '../utils/audioProcessor'
 import { readRecordingElapsedMs } from '../utils/recordingTimeline'
@@ -938,7 +938,7 @@ export function useASR(options: UseASROptions = {}) {
 
   // ── 开始录制 ──────────────────────────────────────
 
-  const startRecording = useCallback(async (meetingContextOverride?: MeetingContextOverride): Promise<boolean> => {
+  const startRecording = useCallback(async (): Promise<boolean> => {
     if (!transitionRecordingState('starting')) return false
     resetRecordingTimeline()
 
@@ -952,9 +952,7 @@ export function useASR(options: UseASROptions = {}) {
     let setup: ReturnType<typeof psm.resolveSetup>
     try {
       const meetingContext = resolveMeetingContextSnapshot(
-        settings.meetingContext,
-        settings.aiPostProcess?.glossary,
-        meetingContextOverride,
+        projectSelection.topics, projectIds, settings, defaultSaveProjectId,
       )
       setup = psm.resolveSetup(vendorId, settings, meetingContext)
     } catch (e) {

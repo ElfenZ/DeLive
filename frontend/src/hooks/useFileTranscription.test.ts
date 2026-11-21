@@ -21,8 +21,16 @@ vi.mock('react', async (original) => ({ ...await original<typeof import('react')
 
 const config: FileTranscriptionConfig = {
   provider: ASRVendor.SiliconFlow,
-  meetingContext: { schemaVersion: 1, background: 'Frozen context', correctionGuidance: '',
-    useForAiCorrection: true, useForSoniox: false, glossary: [] },
+  meetingContext: {
+    schemaVersion: 2,
+    topicBackgrounds: [{
+      topicId: 'topic-frozen', topicName: 'Frozen topic', resolvedFromId: 'topic-frozen', background: 'Frozen context',
+    }],
+    correctionGuidance: '',
+    useForAiCorrection: true,
+    useForSoniox: false,
+    glossary: [],
+  },
 }
 
 function managedAudio(fileName: string, mimeType: string) {
@@ -93,7 +101,7 @@ describe('file retry hook with restored AUDIO metadata and real repositories', (
     expect(session.defaultSaveProjectId).toBe('frozen-project')
     expect(session.sourceMeta).toMatchObject({ originalFileName: 'historical.wav', originalFileSize: 999,
       currentOriginalFileName: 'current.wav', originalSourceId: 'registered-source' })
-    expect(session.meetingContext?.background).toBe('Frozen context')
+    expect(session.meetingContext?.topicBackgrounds).toEqual(config.meetingContext.topicBackgrounds)
     expect(session.sourceMeta?.audioPath).toBeUndefined()
     expect(session.sourceMeta?.audioFileName).toBeUndefined()
     expect(JSON.parse(values.get('delive-file-transcription-tasks')!).state.jobs[0].fileName).toBe('historical.wav')
@@ -105,14 +113,24 @@ describe('file retry hook with restored AUDIO metadata and real repositories', (
     const correction = { mode: 'quick' as const, status: 'done' as const }
     await test.repository.updateMetadataDurable('record', { title: 'Manual title', titleRevision: 4, projectIds: ['manual-project'], correction })
     test.api.readMediaAudio.mockResolvedValue({ ok: true, audio: managedAudio('managed.wav', 'audio/wav'), data: new Uint8Array([3]) } as never)
-    await test.hook.retryJob('job', { ...config, meetingContext: { ...config.meetingContext, background: 'New UI context' } })
+    await test.hook.retryJob('job', {
+      ...config,
+      meetingContext: {
+        ...config.meetingContext,
+        topicBackgrounds: [{
+          topicId: 'topic-new', topicName: 'New topic', resolvedFromId: 'topic-new', background: 'New UI context',
+        }],
+      },
+    })
     await vi.waitFor(() => expect(test.jobs.getState().getJob('job')?.status).toBe('completed'))
     const current = test.repository.getSessionsSnapshot()[0]
     expect(current.title).toBe('Manual title')
     expect(current.projectIds).toEqual(['manual-project'])
     expect(current.correction?.status).toBe('done')
     expect(current.sourceMeta?.originalFileName).toBe('historical.wav')
-    expect(current.meetingContext?.background).toBe('Frozen context')
+    expect(current.meetingContext?.topicBackgrounds).toEqual([
+      { topicId: 'topic-frozen', topicName: 'Frozen topic', resolvedFromId: 'topic-frozen', background: 'Frozen context' },
+    ])
     expect(provider.mock.calls[1][1].name).toBe('managed.wav')
   })
 
@@ -186,14 +204,16 @@ describe('file retry hook with restored AUDIO metadata and real repositories', (
     const id = await test.hook.submitFile(new File(['a'], 'initial.wav', { type: 'audio/wav' }), submittedConfig)
     await vi.waitFor(() => expect(test.api.registerOriginalSource).toHaveBeenCalledOnce())
     test.topics.setState({ activeProjectIds: ['later-project'], defaultSaveProjectId: 'later-project' })
-    submittedConfig.meetingContext.background = 'Mutated caller config'
+    submittedConfig.meetingContext.topicBackgrounds[0].background = 'Mutated caller config'
     registered({ ok: true, source: { id: 'selected', revision: 1, fileName: 'initial.wav' } })
     await vi.waitFor(() => expect(test.jobs.getState().getJob(id)?.status).toBe('completed'))
     await vi.waitFor(() => expect(test.api.releaseOriginalRead).toHaveBeenCalledOnce())
     const session = test.repository.getSessionsSnapshot()[0]
     expect(session.projectIds).toEqual(['current-project'])
     expect(session.defaultSaveProjectId).toBe('current-project')
-    expect(session.meetingContext?.background).toBe('Frozen context')
+    expect(session.meetingContext?.topicBackgrounds).toEqual([
+      { topicId: 'topic-frozen', topicName: 'Frozen topic', resolvedFromId: 'topic-frozen', background: 'Frozen context' },
+    ])
   })
 
   it('releases VIDEO lease on extraction failure and does not upload original bytes', async () => {

@@ -4,6 +4,7 @@ import type {
   CorrectionEditExpectation,
   CorrectionShardProgress,
   MeetingContextSnapshot,
+  ManualCorrectionBatchEdit,
   ManualCorrectionEdit,
   RecognitionConfigSnapshot,
   ResolvedCorrectionPatch,
@@ -35,6 +36,7 @@ import {
 } from '../services/aiCorrection'
 import {
   createCorrectionShards,
+  applyManualCorrectionBatchEdit,
   applyManualCorrectionEdit,
   DEFAULT_CORRECTION_PATCH_LIMITS,
   materializeCorrection,
@@ -49,6 +51,7 @@ import {
 import { sessionRepository } from '../utils/sessionRepository'
 import { getDirectProjectIds, normalizeProjectIds } from '../utils/projectSchema'
 import { projectRepository } from '../utils/projectRepository'
+import { resolveMeetingContextSnapshot } from '../utils/meetingContext'
 import { syncSessionFiles } from '../utils/sessionFileSync'
 import { isPublishedCorrectionAutoSaveEnabled, savePublishedMarkdown } from '../utils/publishedMarkdownCoordinator'
 import { formatTime } from '../utils/storage'
@@ -238,6 +241,7 @@ export interface SessionState {
   applySessionCorrectionReview: (sessionId: string, patchIds: string[], expected?: CorrectionEditExpectation) => Promise<string>
   updateSessionCorrectionDraftPatch: (sessionId: string, patchId: string, replacement: string, expected?: CorrectionEditExpectation) => Promise<void>
   saveSessionManualCorrection: (sessionId: string, edit: ManualCorrectionEdit, expected: CorrectionEditExpectation) => Promise<void>
+  saveSessionManualCorrectionBatch: (sessionId: string, batch: ManualCorrectionBatchEdit, expected: CorrectionEditExpectation) => Promise<void>
   changeSessionCorrectionPatchState: (sessionId: string, patchId: string, state: 'applied' | 'reverted', expected: CorrectionEditExpectation, confirmedConflictIds?: string[]) => Promise<void>
   restoreSessionLegacyCorrection: (sessionId: string) => Promise<void>
   setSessionCorrectionPatchState: (sessionId: string, patchId: string, state: 'applied' | 'reverted') => Promise<void>
@@ -847,7 +851,9 @@ export const useSessionStore = create<SessionState>((set, get) => {
         const session = get().sessions.find((item) => item.id === sessionId)
         if (!session || session.correction?.draft) throw new Error('当前会话已有未完成的纠错任务')
         const settings = useSettingsStore.getState().settings
-        const config = createCorrectionConfigSnapshot(settings, session.meetingContext)
+        const config = createCorrectionConfigSnapshot(settings, resolveMeetingContextSnapshot(
+          projectRepository.read(), getDirectProjectIds(session), settings, session.defaultSaveProjectId,
+        ))
         lockedCredential = { apiKey: settings.aiPostProcess?.apiKey, configIdentity: config.configIdentity }
         const baseTranscriptHash = await sha256Utf8(session.transcript)
         const now = Date.now()
@@ -1913,7 +1919,9 @@ export const useSessionStore = create<SessionState>((set, get) => {
           const matchesCurrentConfig = isCorrectionConfigSnapshotCurrent(draft.config, currentSettings)
           const now = Date.now()
           if (!matchesCurrentConfig) {
-            const config = createCorrectionConfigSnapshot(currentSettings, session.meetingContext)
+            const config = createCorrectionConfigSnapshot(currentSettings, resolveMeetingContextSnapshot(
+              projectRepository.read(), getDirectProjectIds(session), currentSettings, session.defaultSaveProjectId,
+            ))
             lockedCredential.configIdentity = config.configIdentity
             const baseTranscriptHash = await sha256Utf8(session.transcript)
             const rebuilt = {
@@ -2036,6 +2044,13 @@ export const useSessionStore = create<SessionState>((set, get) => {
     saveSessionManualCorrection: async (sessionId, edit, expected) => {
       await mutateManualCorrection(sessionId, expected, (session, patches, sourceHash) => applyManualCorrectionEdit(
         session.transcript, patches, edit, sourceHash, generateId(), expected.target === 'draft' ? 'proposed' : 'applied',
+        expected.target === 'draft' ? session.correction!.draft!.config.safetyLimits
+          : session.correction?.published?.safetyLimits || DEFAULT_CORRECTION_PATCH_LIMITS,
+      ))
+    },
+    saveSessionManualCorrectionBatch: async (sessionId, batch, expected) => {
+      await mutateManualCorrection(sessionId, expected, (session, patches, sourceHash) => applyManualCorrectionBatchEdit(
+        session.transcript, patches, batch, sourceHash, generateId, expected.target === 'draft' ? 'proposed' : 'applied',
         expected.target === 'draft' ? session.correction!.draft!.config.safetyLimits
           : session.correction?.published?.safetyLimits || DEFAULT_CORRECTION_PATCH_LIMITS,
       ))

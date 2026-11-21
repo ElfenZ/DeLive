@@ -6,6 +6,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import { useTagStore } from '../stores/tagStore'
 import { getDirectProjectIds, selectReviewSessions, type ReviewFolder } from '../utils/projectSchema'
 import { TopicDialog } from './TopicDialog'
+import { bindTopicExportDirectory } from '../utils/topicExportDirectory'
 import { ActionDialog } from './ActionDialog'
 import { FileStoragePanel } from './settings/FileStoragePanel'
 import type { Topic } from '../types'
@@ -89,9 +90,12 @@ export function ReviewFolders({ onSelect }: { onSelect?: () => void }) {
       <FileStoragePanel key={managing.id} projectId={managing.id} />
     </section>}
     {(error || storeError) && <div role="alert" className="space-y-2 text-xs text-destructive"><p>{error || storeError}</p>{storeError && <button disabled={pending} onClick={() => void run(resumePendingDeletion)}>{t.topics.resumeDeletion}</button>}</div>}
-    <TopicDialog open={dialogOpen} topic={editing} onClose={() => setDialogOpen(false)} onSave={(name, emoji, description, parentId) => {
-      if (editing) updateTopic(editing.id, { name, emoji, description, parentId })
-      else addTopic(name, emoji, description, parentId)
+    <TopicDialog open={dialogOpen} topic={editing} onClose={() => setDialogOpen(false)} onSave={(name, emoji, description, parentId, context, exportDirectoryToken) => {
+      if (editing) updateTopic(editing.id, { name, emoji, description, parentId, context })
+      else {
+        const created = addTopic(name, emoji, description, parentId, context)
+        void bindTopicExportDirectory(exportDirectoryToken, created.id, t.topics.exportDirectoryBindFailed)
+      }
     }} />
     <ActionDialog open={Boolean(deleteTarget)} title={t.topics.deleteTopic} description={deleteTarget ? `${t.topics.deleteConfirm(deleteTarget.name)}\n\n${error || storeError || ''}` : ''} onClose={() => { if (!pending) setDeleteTarget(null) }} actions={[
       { label: t.common.cancel, variant: 'secondary', disabled: pending, onClick: () => setDeleteTarget(null) },

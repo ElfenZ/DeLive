@@ -12,6 +12,7 @@ export interface Topic {
   name: string
   emoji: string
   description?: string
+  context?: TopicContext
   parentId?: string
   archivedAt?: number
   createdAt: number
@@ -150,6 +151,11 @@ export interface ManualCorrectionEdit {
   confirmedConflictIds?: string[]
 }
 
+export interface ManualCorrectionBatchEdit {
+  edits: ManualCorrectionEdit[]
+  confirmedConflictIds?: string[]
+}
+
 export interface CorrectionPatchSafetyLimits {
   maxPatchTextLength: number
   maxPatchesPerShard: number
@@ -212,6 +218,7 @@ export interface CorrectionConfigSnapshot {
   temperature: number
   glossary: AiGlossaryEntry[]
   background: string
+  topicBackgrounds?: TopicBackground[]
   correctionGuidance: string
   chunkSize: number
   contextSize: number
@@ -387,23 +394,30 @@ export interface TranscriptSourceMeta {
 }
 
 export interface MeetingContextConfig {
-  background: string
+  /** Legacy global background retained for manual migration only. */
+  background?: string
   correctionGuidance: string
   useForAiCorrection: boolean
   useForSoniox: boolean
 }
 
-export type MeetingContextOverrideMode = 'inherit' | 'override' | 'clear'
-
-export interface MeetingContextOverride {
-  mode: MeetingContextOverrideMode
-  config?: Partial<MeetingContextConfig>
+export interface TopicContext {
+  background?: string
   glossary?: AiGlossaryEntry[]
 }
 
-export interface MeetingContextSnapshot extends MeetingContextConfig {
-  schemaVersion: 1
+export interface TopicBackground {
+  topicId: string
+  topicName: string
+  resolvedFromId: string
+  background: string
+}
+
+export interface MeetingContextSnapshot extends Omit<MeetingContextConfig, 'background'> {
+  schemaVersion: 2
+  topicBackgrounds: TopicBackground[]
   glossary: AiGlossaryEntry[]
+  diagnostics?: string[]
 }
 
 export interface SonioxRecognitionSnapshot {

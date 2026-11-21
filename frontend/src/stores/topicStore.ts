@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Topic } from '../types'
+import type { Topic, TopicContext } from '../types'
 import { getTopics, saveTopics } from '../utils/storage'
 import { generateId } from '../utils/storageUtils'
 import { useSessionStore } from './sessionStore'
@@ -17,7 +17,7 @@ export interface TopicState {
   error: string | null
 
   loadTopics: () => void
-  addTopic: (name: string, emoji: string, description?: string, parentId?: string) => Topic
+  addTopic: (name: string, emoji: string, description?: string, parentId?: string, context?: TopicContext) => Topic
   deleteTopic: (id: string) => Promise<void>
   resumePendingDeletion: () => Promise<void>
   updateTopic: (id: string, updates: Partial<Omit<Topic, 'id' | 'createdAt'>>) => void
@@ -48,7 +48,7 @@ export const useTopicStore = create<TopicState>((set, get) => ({
     }
   },
 
-  addTopic: (name, emoji, description, parentId) => {
+  addTopic: (name, emoji, description, parentId, context) => {
     if (projectRepository.pendingDeletion()) throw new Error('Finish pending project deletion before editing projects')
     const now = Date.now()
     const newTopic: Topic = {
@@ -57,6 +57,7 @@ export const useTopicStore = create<TopicState>((set, get) => ({
       emoji,
       description,
       parentId,
+      context,
       createdAt: now,
       updatedAt: now,
     }

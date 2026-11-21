@@ -515,7 +515,7 @@ type RecordingState =
   | 'pausing' | 'paused' | 'resuming'
   | 'stopping' | 'switching'
 
-startRecording(meetingContextOverride?: MeetingContextOverride): Promise<boolean>
+startRecording(): Promise<boolean>
 pauseRecording(): Promise<void>
 resumeRecording(): Promise<void>
 stopRecording(): Promise<string | null>
@@ -685,9 +685,10 @@ Use this contract when changing meeting context, glossary behavior, Provider set
 
 ```ts
 resolveMeetingContextSnapshot(
-  globalConfig: unknown,
-  globalGlossary: unknown,
-  override?: MeetingContextOverride,
+  topics: Topic[],
+  selectedTopicIds: string[],
+  settings: AppSettings,
+  defaultSaveProjectId?: string | null,
 ): MeetingContextSnapshot
 
 ProviderSessionManager.resolveSetup(
@@ -704,10 +705,10 @@ createCorrectionConfigSnapshot(
 
 ### 3. Contracts
 
-- Resolve `inherit`, `override`, or `clear` exactly once when recording or file work starts.
+- Resolve each topic's background and glossary independently from the nearest nonempty ancestor. Deduplicate shared sources and combine selected topics, with the default-save topic first. Topic terms override global terms; earlier topics win conflicts. Report conflicts/budget omissions without blocking recording.
 - Persist normalized, credential-free `meetingContext` and `recognitionConfig` on the Session; do not increment IndexedDB for fields inside existing records.
 - Pause/resume and device reconnect reuse the locked Provider setup. Intentional Provider/config hot-switches may create a new setup but retain the task's meeting-context snapshot.
-- Automatic and historical correction use the Session snapshot. A persisted correction draft always uses its own `CorrectionConfigSnapshot`.
+- ASR freezes a version-2 topic-context snapshot at task creation. Each new correction run resolves the Session's current topic associations and current topic content; a persisted correction draft always uses its own frozen `CorrectionConfigSnapshot`. Version-1 Session snapshots and old draft contexts remain readable.
 - Soniox receives only enabled glossary `target` values. AI receives separate mapping and candidate-term JSON data.
 - Prompt reference data is delimiter-escaped, subordinate to the fixed Patch system contract, and capped by `MAX_CORRECTION_REFERENCE_CHARACTERS` before transcript regions are appended.
 - Session/schema/backup normalizers whitelist snapshot fields and never persist API keys.
@@ -717,10 +718,10 @@ createCorrectionConfigSnapshot(
 | Condition | Required result |
 |-----------|-----------------|
 | Missing global context | Use default empty background/guidance; AI destination on, Soniox destination off |
-| One-shot `clear` | Store an empty snapshot with both destinations disabled and no glossary |
-| Invalid one-shot length or glossary conflict | Reject task start; do not silently clamp user input |
+| No selected topics | Use global terms and AI-only correction preferences, not legacy global background |
+| Invalid topic context | Reject topic save; preserve prior persisted data |
 | Invalid legacy/import data | Normalize to safe values and surface diagnostics where available |
-| Global settings change after task start | Active request, reconnect, and automatic correction remain unchanged |
+| Global/topic settings change after task start | ASR reconnect and active correction drafts remain unchanged; a new correction run resolves current topics |
 | Old Session lacks snapshots | Load normally; correction falls back to current settings only because no historical snapshot exists |
 | Snapshot contains unknown or credential-like fields | Drop them during schema normalization |
 
@@ -732,7 +733,7 @@ createCorrectionConfigSnapshot(
 
 ### 6. Tests Required
 
-- Cover inherit/override/clear, Unicode budgets, target-only terms, deduplication, conflicts, and Soniox target projection.
+- Cover per-field ancestor inheritance, shared-source deduplication, deterministic glossary conflicts, Unicode budgets, nonblocking Soniox budget degradation and target-only projection.
 - Assert Soniox realtime/async field isolation and credential-free recognition snapshots.
 - Round-trip new and old Sessions and backups; assert serialized snapshots contain no credentials.
 - Assert correction prompt order, delimiter escaping, aggregate reference budget, fixed system policy, and restored draft context.
@@ -750,7 +751,7 @@ const correction = createCorrectionConfigSnapshot(useSettingsStore.getState().se
 #### Correct
 
 ```ts
-const meetingContext = resolveMeetingContextSnapshot(globalContext, glossary, oneShotOverride)
+const meetingContext = resolveMeetingContextSnapshot(topics, selectedTopicIds, settingsAtStart)
 const setup = providerSession.resolveSetup(vendorId, settingsAtStart, meetingContext)
 const correction = createCorrectionConfigSnapshot(currentAiCredentials, session.meetingContext)
 ```
@@ -837,6 +838,7 @@ Use this contract for manual correction, rejected-intent recovery, Review input 
 
 ```ts
 saveSessionManualCorrection(sessionId, edit: ManualCorrectionEdit, expected: CorrectionEditExpectation): Promise<void>
+saveSessionManualCorrectionBatch(sessionId, batch: ManualCorrectionBatchEdit, expected: CorrectionEditExpectation): Promise<void>
 changeSessionCorrectionPatchState(sessionId, patchId, state, expected, confirmedConflictIds?): Promise<void>
 sessionRepository.checkpointCorrection(sessionId, correctionOrQueuedFactory): Promise<TranscriptSession[]>
 ```
@@ -850,10 +852,15 @@ sessionRepository.checkpointCorrection(sessionId, correctionOrQueuedFactory): Pr
 - Canonical `session.transcript` is immutable. Manual selections/search matches/insertions use its UTF-16 ranges and whole-grapheme boundaries, not corrected DOM coordinates. Repeated matches require explicit choice. Historical/unverified placeholder ranges must not be preselected.
 - Validate exact source hash/text, integer ranges, operation consistency, Unicode boundaries, per-item/per-shard limits, cumulative edits and net length. Verified recovery and existing edit ranges recheck original hash/text. A rejected intent cannot be directly toggled applied.
 - Same-range manual editing updates one nonrejected item. Recovering a rejection retains the rejection and adds one linked manual item; a second recovery of the same rejection is refused, even if its linked item was reverted.
+- `ManualCorrectionBatchEdit` carries `edits: ManualCorrectionEdit[]` and batch-level `confirmedConflictIds?: string[]`. Search selects multiple canonical matches explicitly; select-all includes matches beyond the displayed page, never other records. Selection/insertion remains an independent single range. Query changes clear search selection and pagination; target/mode/replacement changes clear conflict confirmation.
+- A batch constructs all targets against the original collection, rejects duplicate/overlapping target ranges and binds each edited or recovered identity only once. Retain the original reliable range's identity if selected; otherwise bind it to the first sorted target and preview an existing edit's move. Only one recovery target links to the rejected item. Preserve same-range metadata.
+- Validate the final prospective set after deduplicated overlaps are reverted, before requesting all current conflict IDs. Persist once through `mutateManualCorrection`, with one checkpoint and one revision/publication update. Never implement batch save by looping the single-edit action: intermediate revisions and failures could leave partial edits.
 - Preview the prospective set with overlaps reverted and validate it before asking for conflict confirmation. Require every current overlap ID; atomically revert those items and save the new item only after confirmation. There is no safety bypass or force flag.
 - Manual mutation is serialized through the correction queue and the repository record queue. The queued factory reads repository authority and validates expected target, run/publication ID, revision and source hash inside that queue. Recording/interrupted/busy/nonready/stale/Legacy-only targets refuse editing. Queue failure must not poison a retry.
 - Strict IndexedDB completion precedes repository cache/store updates. Ordinary queued metadata saves consume the committed correction, not an old snapshot or a pending failed checkpoint. Disk failure leaves the form/error visible and the previous publication unchanged.
 - Review edits/new manual items remain draft candidates and increment draft revision. `correctionReviewStore` still holds only temporary selections and unsaved input; it is not persistence/backup. Blur and prepublication saves share a serialized input-save queue; save each dirty field before applying.
+- After a manual batch save, synchronize Review input/saved state for every target range, not just the first. Navigate once, preferring the original editor range when retained, otherwise the first canonical range. Safety/storage errors retain all editor input and selection; do not retry only a subset automatically.
+- Published repeated edits are grouped only for display, by operation, canonical source text, replacement, manual/AI origin and recovery provenance within the current state filter. One collapsed summary shows the actual occurrence count; expandable rows retain every patch ID, source position, context and individual edit/revert/restore action. Review candidates (including unsaved input) and rejected evidence stay separate. Never merge persisted patches or introduce group-wide mutation through this presentation grouping.
 - Published edits create a new publication ID/revision/output hash/text/stats and use the existing Markdown coordinator. Do not modify old summary provenance to disguise an outdated source. A valid publication's compatibility `correctedText` must not synthesize a new Legacy result on reload.
 
 #### Replacement And Rendering
@@ -876,6 +883,9 @@ sessionRepository.checkpointCorrection(sessionId, correctionOrQueuedFactory): Pr
 | Text, count, aggregate or net change exceeds limits | Corresponding safety-limit error; no conflict bypass |
 | New edit overlaps active items | `CorrectionConflictError` with current items; confirmation required |
 | Conflict dialog cancelled | Publication and revision remain unchanged |
+| Batch exceeds a safety limit | Reject the whole batch before conflict confirmation; retain inputs |
+| Empty/duplicate/overlapping batch targets | `correction-batch-empty` / `duplicate-edit-range` / `overlapping-edit-ranges`; no write |
+| More than one explicit edited/recovered identity in a batch | `multiple-patch-identity-bindings` / `rejected-patch-already-recovered`; bind the editor identity once |
 | Old run/publication ID or revision | `correction-revision-mismatch`; reopen form |
 | Recording/interrupted/in-flight/nonready target | Refuse manual edit; preserve current result |
 | Direct rejected-item toggle | `patch-not-editable`; use linked manual recovery |
@@ -887,12 +897,14 @@ sessionRepository.checkpointCorrection(sessionId, correctionOrQueuedFactory): Pr
 ### 5. Good/Base/Bad Cases
 
 - Good: a rejected intent has multiple original matches; the user chooses one, confirms an overlap and one durable mutation retains rejection evidence while reverting the conflicting item.
+- Good: selecting two of fifteen matches creates two ordinary independently reversible patches in one revision; selecting all includes off-page ranges and remains subject to the existing limits.
 - Base: AI is unconfigured; the user adds a manual canonical correction, saves it and sees it restored after reload/backup import.
 - Bad: store corrected-DOM offsets, trust historical rejected zero ranges, persist temporary Review state as formal corrections, or rewrite summary provenance to hide changed source.
 
 ### 6. Tests Required
 
 - `correctionPatch.test.ts`, `sessionStore.test.ts`, schema/backup and repository durability tests cover rejected provenance, repeated/Unicode ranges, operations, aggregate safety, conflict cancellation/atomic retry, failed persistence, stale revision/run/hash and queue recovery.
+- Batch regressions cover duplicate/overlapping ranges, ID reuse/movement, one-time recovery, final-set rather than intermediate-set validation, deduplicated conflicts, and no mutation on failure. Renderer coverage exercises multi-select/deselect, all/clear, off-page selection, query reset, mode isolation, multi-preview, double save, unified conflicts, disk failure input retention and all-target Review synchronization.
 - `reviewPhase4.test.ts` preserves existing search/filter/list/drawer/Review-input guarantees. `manualCorrectionUi.test.ts` drives the real isolated built Electron renderer, reads committed IndexedDB and stubs transport with synthetic data. Cover manual-only add/edit/revert/reapply, insertion/deletion, rejection recovery, overlapping restore and every replacement lifecycle.
 - Test 1440/1024/768/375 widths in light/dark themes, 120 items including a long correction, long folder names/counts/menu, actual native folder drag, preference restoration/clamping, opaque mobile drawers and bounded left-aligned settings. Wait for measured layouts/transition completion, not arbitrary sleeps, before geometry assertions.
 - Optional `DELIVE_REVIEW_CAPTURE_DIR` produces screenshots and acceptance metrics. Any old-width comparison is explicitly a width simulation, not an old-version screenshot. It must not modify stored preferences or user data.
@@ -902,6 +914,8 @@ sessionRepository.checkpointCorrection(sessionId, correctionOrQueuedFactory): Pr
 Wrong: mutate `published.patches` optimistically or save a previously assembled whole correction outside the repository queue; a stale editor can overwrite new results and a failed write can look successful.
 
 Correct: capture the canonical source range and expectation when opening the form, then let the queued factory fence the current run/revision/hash and perform strict persistence before publication.
+
+For multiple ranges, call `saveSessionManualCorrectionBatch` once with the shared expectation, rather than calling `saveSessionManualCorrection` once per range.
 
 ```ts
 await saveSessionManualCorrection(session.id, {
@@ -915,7 +929,7 @@ await saveSessionManualCorrection(session.id, {
 
 ## Core Workflow UX Boundaries
 
-- `useASR.startRecording` resolves `true` only after native source selection, provider connection and capture start. Cancellation, validation, state-transition rejection and connection/capture failure resolve `false`. RecordingControls consumes a one-shot override only on `true` and only if it is still the same override; a newer edit must survive an older startup acknowledgement.
+- `useASR.startRecording` resolves `true` only after native source selection, provider connection and capture start. Cancellation, validation, state-transition rejection and connection/capture failure resolve `false`. Recording/file controls preview topic-derived context read-only; no one-shot context override exists.
 - Use provider metadata through `buildProviderConnectConfig` and `isProviderConfigured` for file-transcription readiness, matching recording/settings validation. Never infer readiness from a field named `apiKey`; local providers may need no key.
 - Transcript projection retains every nonempty segment in original order, including unknown speakers. Unknown labels do not change stored speaker identities. Timestamps without a real playback/seek handler are text, not buttons.
 - Chat and transcript-side questions share session-wide pending exclusion, enforced in sessionStore as well as both UI entry points. Provide a route to the active thread and retain its ID when continuing in Chat. Quick questions fill the draft only; show an explicit unsent status. Composition state, native `isComposing` and key code 229 guard Enter; Shift+Enter remains a newline.

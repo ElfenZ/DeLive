@@ -7,6 +7,20 @@ export interface WhatsNewEntry {
 
 const entries: WhatsNewEntry[] = [
   {
+    version: '2.5.13', date: '2026-10-18',
+    features: [
+      { zh: '会议背景和专属术语改为跟随主题维护：子主题有值用子主题，否则继承最近的父主题；多主题自动合并，共享的父级内容只取一份', en: 'Meeting backgrounds and specialized terms now live on topics: a child uses its own value or inherits the nearest ancestor, and multiple topics combine with shared data included once' },
+      { zh: '全局术语表继续用于跨主题通用词（如姓名、产品名），主题术语用于专属词汇；术语仍优先发送给 Soniox 识别，不发送误识别形式和备注', en: 'The global glossary keeps covering shared words such as names and product terms, while topic terms cover specialized vocabulary. Only target terms reach Soniox, never source forms or notes' },
+      { zh: '录制页和文件转写页改为只读上下文预览，显示将使用的背景、术语数量和冲突提示，不再需要单次手动填写', en: 'Recording and file-transcription screens now show a read-only context preview with the backgrounds, term count and conflict warnings instead of a one-shot editor' },
+      { zh: '摘要页默认展开「会话概览」和「AI 纠错」，默认折叠「AI 分析」', en: 'Summary now opens Overview and AI Correction by default, with AI Analysis collapsed' },
+    ],
+    fixes: [
+      { zh: 'ASR 上下文在任务开始时冻结，重连不改变；新一轮 AI 纠错改用会话当前关联主题和当前内容，会后补挂主题再点「重新检测」即可生效', en: 'ASR context freezes when a task starts and survives reconnects. A new AI correction run uses the current topic links and content, so linking a topic after the meeting takes effect on Redetect' },
+      { zh: '旧全局背景保留在设置中并提供复制入口，方便迁移到对应主题；历史会话和旧纠错草稿继续可读。主题背景不出现在 REST/MCP 主题列表中', en: 'The legacy global background stays in Settings with a copy action for migration, and existing sessions and drafts remain readable. Topic backgrounds are excluded from REST/MCP listings' },
+      { zh: '修复启动包体积问题：拆分第三方依赖并按需加载审阅台与文件转写，入口文件由约 932 kB 降到约 329 kB', en: 'Reduce startup bundle size by splitting vendor code and lazy-loading the review desk and file transcription, cutting the entry file from about 932 kB to about 329 kB' },
+    ],
+  },
+  {
     version: '2.5.12', date: '2026-10-06', features: [],
     fixes: [
       { zh: '修复不变文件状态重复写整库、编辑单条记录重建其他记录引发的卡顿，避免重复标题文件同步', en: 'Skip unchanged file-state writes and preserve unrelated records on metadata edits; avoid duplicate saved-title file synchronization' },

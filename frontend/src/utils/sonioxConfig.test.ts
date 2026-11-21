@@ -49,8 +49,10 @@ describe('Soniox effective configuration', () => {
       enableSpeakerDiarization: true,
     }, {
       meetingContext: {
-        schemaVersion: 1,
-        background: 'Developer meeting',
+        schemaVersion: 2,
+        topicBackgrounds: [
+          { topicId: 'topic-1', topicName: '', resolvedFromId: 'topic-1', background: 'Developer meeting' },
+        ],
         correctionGuidance: 'Keep product case',
         useForAiCorrection: true,
         useForSoniox: true,
@@ -71,6 +73,7 @@ describe('Soniox effective configuration', () => {
     }))
     expect(JSON.stringify(realtime)).not.toContain('difine')
     expect(JSON.stringify(realtime)).not.toContain('private note')
+    expect(JSON.stringify(realtime)).not.toContain('Keep product case')
 
     const asyncRequest = buildSonioxAsyncRequest(effective, { fileId: 'file-1' })
     expect(asyncRequest).toEqual(expect.objectContaining({
@@ -82,6 +85,53 @@ describe('Soniox effective configuration', () => {
     expect(asyncRequest).not.toHaveProperty('endpoint_sensitivity')
     expect(asyncRequest).not.toHaveProperty('max_endpoint_delay_ms')
     expect(asyncRequest).not.toHaveProperty('endpoint_latency_adjustment_level')
+  })
+
+  it('joins multiple topic backgrounds in snapshot order', () => {
+    const effective = parseSonioxConfig({}, {
+      meetingContext: {
+        schemaVersion: 2,
+        topicBackgrounds: [
+          { topicId: 'a', topicName: 'Topic A', resolvedFromId: 'a', background: 'Alpha background' },
+          { topicId: 'b', topicName: 'Topic B', resolvedFromId: 'a', background: 'Beta background' },
+        ],
+        correctionGuidance: '',
+        useForAiCorrection: true,
+        useForSoniox: true,
+        glossary: [],
+      },
+    }).value
+    expect(buildSonioxRealtimeRequest(effective).context).toEqual({
+      text: '[Topic A]\nAlpha background\n\n[Topic B]\nBeta background',
+    })
+  })
+
+  it('never sends the legacy background field and normalizes raw v1 snapshots on the raw-config path', () => {
+    const effective = parseSonioxConfig({}, {
+      meetingContext: {
+        schemaVersion: 2,
+        topicBackgrounds: [],
+        correctionGuidance: '',
+        useForAiCorrection: true,
+        useForSoniox: true,
+        glossary: [],
+        background: 'must not leak',
+      } as never,
+    }).value
+    expect(buildSonioxRealtimeRequest(effective)).not.toHaveProperty('context')
+
+    const legacy = parseSonioxConfig({ meetingContext: {
+      schemaVersion: 1,
+      background: 'Legacy global background',
+      correctionGuidance: '',
+      useForAiCorrection: true,
+      useForSoniox: true,
+      glossary: [{ id: 't', target: 'Soniox' }],
+    } as never }).value
+    expect(buildSonioxRealtimeRequest(legacy).context).toEqual({
+      text: 'Legacy global background',
+      terms: ['Soniox'],
+    })
   })
 
   it('omits all endpoint tuning fields when endpoint detection is disabled', () => {

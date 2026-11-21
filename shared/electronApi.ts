@@ -1,6 +1,6 @@
 import type { RecordingState } from './recordingState'
 import type { OriginalSourceInfo, OriginalSourceResult } from './originalSources'
-import type { StorageOperationResult, StorageDirectoryTarget, TranscriptDirectorySelection, ManagedAssetReference, ManagedAssetKind, MediaMigrationResult, LocalFileChange, SessionFileContext, ManagedNamingState, CorrectedMarkdownSaveRequest, CorrectedMarkdownFileState } from './fileStorage'
+import type { StorageOperationResult, StorageDirectoryTarget, TranscriptDirectorySelection, TranscriptDirectoryDraftResult, ManagedAssetReference, ManagedAssetKind, MediaMigrationResult, LocalFileChange, SessionFileContext, ManagedNamingState, CorrectedMarkdownSaveRequest, CorrectedMarkdownFileState } from './fileStorage'
 
 export interface DesktopSource {
   id: string
@@ -422,6 +422,8 @@ export interface ElectronAPI {
   getPerformanceDiagnostics: () => Promise<{ records: import('./performanceDiagnostics').PerformanceDiagnostic[] }>
   clearPerformanceDiagnostics: () => Promise<{ ok: boolean }>
   chooseTranscriptDirectory: (selection: TranscriptDirectorySelection) => Promise<StorageOperationResult | null>
+  pickTranscriptDirectoryDraft: () => Promise<TranscriptDirectoryDraftResult | null>
+  bindTranscriptDirectoryDraft: (token: string, projectId: string) => Promise<StorageOperationResult>
   openStorageDirectory: (target: StorageDirectoryTarget) => Promise<{ ok: boolean; error?: string }>
   chooseMediaMigration: () => Promise<MediaMigrationResult | null>
   applyMediaMigration: (token: string) => Promise<MediaMigrationResult | null>

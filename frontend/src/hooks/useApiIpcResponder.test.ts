@@ -318,9 +318,12 @@ describe('compatible project API selectors and projections', () => {
     })
     expect(JSON.stringify(toSessionSummary(session))).not.toContain('private')
     expect(JSON.stringify(toSessionDetail(session))).not.toContain('private')
-    const project = { ...projects()[1], ...local }
+    const project = { ...projects()[1], ...local, context: {
+      background: 'private meeting context', glossary: [{ id: 'g', target: 'private term' }],
+    } }
     expect(toApiProjects([projects()[0], project])[1]).toMatchObject({ parentId: 'root' })
     expect(JSON.stringify(toApiProjects([project]))).not.toContain('private')
+    expect(toApiProjects([project])[0]).not.toHaveProperty('context')
   })
 })
 

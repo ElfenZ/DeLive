@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { AlertTriangle, Settings } from 'lucide-react'
 import { useUIStore } from './stores/uiStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -29,11 +29,17 @@ import { Sidebar } from './components/Sidebar'
 import { CommandPalette } from './components/CommandPalette'
 import { UpdateNotification } from './components/UpdateNotification'
 import { WhatsNewDialog } from './components/WhatsNewDialog'
-import { ReviewDeskView } from './components/ReviewDeskView'
 import { TopicPicker } from './components/TopicPicker'
-import { FileTranscriptionView } from './components/FileTranscriptionView'
 import { initStorage } from './utils/storage'
 import { resolveRecordingShortcutAction } from '../../shared/recordingState'
+
+// 非默认视图按需加载，避免把审阅/文件转写代码打进首屏包。
+const ReviewDeskView = lazy(() => import('./components/ReviewDeskView').then((m) => ({ default: m.ReviewDeskView })))
+const FileTranscriptionView = lazy(() => import('./components/FileTranscriptionView').then((m) => ({ default: m.FileTranscriptionView })))
+
+function ViewLoadingFallback() {
+  return <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground" />
+}
 
 function App() {
   const [showSourcePicker, setShowSourcePicker] = useState(false)
@@ -292,14 +298,18 @@ function App() {
         {/* Review */}
         {(currentView === 'review' || currentView === 'topics') && (
           <div className="flex-1 overflow-hidden animate-view-enter">
-            <ReviewDeskView ready={isInitialized} />
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <ReviewDeskView ready={isInitialized} />
+            </Suspense>
           </div>
         )}
 
         {/* File Transcription */}
         {currentView === 'file' && (
           <div className="flex-1 overflow-hidden animate-view-enter">
-            <FileTranscriptionView />
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <FileTranscriptionView />
+            </Suspense>
           </div>
         )}
 

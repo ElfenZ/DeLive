@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { Topic, TranscriptSession } from '../types'
+import type { Topic, TopicContext, TranscriptSession } from '../types'
 import { createDraftSession } from './sessionLifecycle'
+import { MAX_MEETING_BACKGROUND_CODE_POINTS, MeetingContextValidationError } from './meetingContext'
 import { getDirectProjectIds, getProjectLinkOrigins, normalizeProjectIds, normalizeProjects, selectProjectSessions, selectReviewSessions, validateProjectHierarchy } from './projectSchema'
 import { normalizeTranscriptSession } from './sessionSchema'
 
-const project = (id: string, parentId?: string): Topic => ({ id, parentId, name: id, emoji: '', createdAt: 1, updatedAt: 1 })
+const project = (id: string, parentId?: string, context?: TopicContext): Topic => ({ id, parentId, name: id, emoji: '', context, createdAt: 1, updatedAt: 1 })
 const session = (id: string, projectIds: string[]): TranscriptSession => createDraftSession({ id, title: id, now: 1, projectIds })
 
 describe('project contracts', () => {
@@ -78,5 +79,29 @@ describe('project contracts', () => {
     expect(value.titleRevision).toBe(8)
     expect(value.sourceMeta).toMatchObject({ originalFileName: 'import.mp4', currentOriginalFileName: 'renamed.mp4', audioFileName: 'managed.mp3' })
     expect(value.correctedMarkdownFile?.status).toBe('conflict')
+  })
+
+  it('keeps topic context through a normalization roundtrip and omits absent ones', () => {
+    const withContext = project('with-context', 'root', {
+      background: 'Meeting BG',
+      glossary: [{ id: 'g1', source: 'difine', target: 'Dify', note: 'product' }],
+    })
+    const withoutContext = project('no-context')
+    const normalized = normalizeProjects([withContext, withoutContext])
+    expect(normalized[0].context).toEqual({
+      background: 'Meeting BG',
+      glossary: [{ id: 'g1', source: 'difine', target: 'Dify', note: 'product', enabled: true }],
+    })
+    expect(normalized[1]).not.toHaveProperty('context')
+    expect(normalizeProjects(JSON.parse(JSON.stringify(normalized)))).toEqual(normalized)
+  })
+
+  it('rejects invalid topic context including disabled entries', () => {
+    expect(() => normalizeProjects([{ ...project('bad'), context: 'nonsense' }])).toThrow(MeetingContextValidationError)
+    expect(() => normalizeProjects([{ ...project('bad'), context: 'nonsense' }])).toThrow(/Topic context must be an object/)
+    expect(() => normalizeProjects([{ ...project('bad-bg'), context: { background: 'x'.repeat(MAX_MEETING_BACKGROUND_CODE_POINTS + 1) } }]))
+      .toThrow(/Topic background exceeds 4000 Unicode code points/)
+    expect(() => normalizeProjects([{ ...project('bad-disabled'), context: { glossary: [{ id: 'g', target: '', enabled: false }] } }]))
+      .toThrow(/target is required/)
   })
 })

@@ -27,8 +27,10 @@ describe('fileTranscriptionStore persistence', () => {
     const config: FileTranscriptionConfig = {
       provider: ASRVendor.Soniox,
       meetingContext: {
-        schemaVersion: 1,
-        background: '',
+        schemaVersion: 2,
+        topicBackgrounds: [{
+          topicId: 'topic-1', topicName: 'Meeting topic', resolvedFromId: 'topic-1', background: 'Frozen topic background',
+        }],
         correctionGuidance: '',
         useForAiCorrection: true,
         useForSoniox: false,
@@ -76,7 +78,14 @@ describe('fileTranscriptionStore persistence', () => {
         status: 'error',
         audioAvailable: false,
         sessionId: 'video-session-123',
+        config: expect.objectContaining({
+          meetingContext: expect.objectContaining({
+            schemaVersion: 2,
+            topicBackgrounds: config.meetingContext.topicBackgrounds,
+          }),
+        }),
       }),
     ])
+    expect(reloaded.useFileTranscriptionStore.getState().jobs[1].config?.meetingContext).not.toHaveProperty('background')
   })
 })

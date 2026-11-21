@@ -227,6 +227,16 @@ describe('backupStorage', () => {
     ])
   })
 
+  it('round-trips topic background and disabled topic terms', () => {
+    const data = upgradeBackupData({ version: '5.0', schemaVersion: 5, exportedAt: '2026-10-17T00:00:00Z',
+      sessions: [], tags: [], settings: { apiKey: '', languageHints: [] }, topics: [{
+        id: 'topic', name: 'Project', emoji: '', createdAt: 1, updatedAt: 1,
+        context: { background: 'Domain facts', glossary: [{ id: 'g', source: 'wrong', target: 'DIFY', enabled: false }] },
+      }] })
+    expect(upgradeBackupData(data).topics).toEqual(data.topics)
+    expect(data.topics?.[0].context).toEqual({ background: 'Domain facts', glossary: [{ id: 'g', source: 'wrong', target: 'DIFY', enabled: false }] })
+  })
+
   it('removes credentials from exported settings without dropping non-secret context', () => {
     const sanitized = sanitizeSettingsForBackup({
       apiKey: 'legacy-secret',

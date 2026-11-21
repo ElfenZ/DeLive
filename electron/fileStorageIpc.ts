@@ -4,8 +4,9 @@ import { getFileStorageService } from './fileStorage'
 import { FileStorageError } from './fileStorageService'
 import { getCorrectedMarkdownService } from './correctedMarkdown'
 import path from 'path'
+import { randomUUID } from 'crypto'
 import { clearPerformanceDiagnostics, getPerformanceDiagnostics, setPerformanceDiagnosticsEnabled, startPerformanceSpan } from '../shared/performanceDiagnostics'
-import { isSafeStorageId, type StorageOperationResult, type TranscriptDirectorySelection, type StorageDirectoryTarget, type MediaMigrationResult } from '../shared/fileStorage'
+import { isSafeStorageId, type StorageOperationResult, type TranscriptDirectoryDraftResult, type TranscriptDirectorySelection, type StorageDirectoryTarget, type MediaMigrationResult } from '../shared/fileStorage'
 
 interface FileStorageIpcOptions { ipcMain: IpcMain; getMainWindow: () => BrowserWindow | null }
 
@@ -22,7 +23,19 @@ function failure(error: unknown): StorageOperationResult {
   return { ok: false, code: error instanceof FileStorageError ? error.code : 'FILE_STORAGE_UNAVAILABLE', error: error instanceof Error ? error.message : String(error) }
 }
 
+const DRAFT_DIRECTORY_TTL_MS = 10 * 60 * 1000
+const DRAFT_DIRECTORY_LIMIT = 8
+
 export function registerFileStorageIpc(options: FileStorageIpcOptions): void {
+  // Directories picked in the new-topic dialog wait here: the renderer only ever sees an opaque
+  // token plus the display path, so a renderer-supplied path can never become a grant.
+  const draftDirectories = new Map<string, { path: string; expiresAt: number }>()
+  const pruneDraftDirectories = () => {
+    const now = Date.now()
+    for (const [token, draft] of draftDirectories) if (draft.expiresAt <= now) draftDirectories.delete(token)
+    while (draftDirectories.size >= DRAFT_DIRECTORY_LIMIT) draftDirectories.delete(draftDirectories.keys().next().value as string)
+  }
+
   options.ipcMain.handle('list-recording-recovery-notices', async (event, activeSessionIds) => {
     assertMainWindowSender(event, 'list-recording-recovery-notices', options.getMainWindow)
     try { return { ok: true, items: await getFileStorageService().listRecordingRecoveryNotices(activeSessionIds) } }
@@ -186,6 +199,31 @@ export function registerFileStorageIpc(options: FileStorageIpcOptions): void {
       // The only path source is this native dialog; renderer/backup paths never become grants.
       const status = await getFileStorageService().configureTranscriptDirectory(result.filePaths[0], target.kind === 'project-transcript' ? target.projectId : undefined)
       return { ok: true, status }
+    } catch (error) { return failure(error) }
+  })
+
+  options.ipcMain.handle('pick-transcript-directory-draft', async (event): Promise<TranscriptDirectoryDraftResult | null> => {
+    assertMainWindowSender(event, 'pick-transcript-directory-draft', options.getMainWindow)
+    try {
+      const result = await dialog.showOpenDialog(options.getMainWindow()!, { properties: ['openDirectory', 'createDirectory'] })
+      if (result.canceled || !result.filePaths.length) return null
+      const canonical = await getFileStorageService().validateTranscriptDirectoryCandidate(result.filePaths[0])
+      pruneDraftDirectories()
+      const token = randomUUID()
+      draftDirectories.set(token, { path: canonical, expiresAt: Date.now() + DRAFT_DIRECTORY_TTL_MS })
+      return { ok: true, token, path: canonical }
+    } catch (error) { return failure(error) }
+  })
+
+  options.ipcMain.handle('bind-transcript-directory-draft', async (event, token: unknown, projectId: unknown): Promise<StorageOperationResult> => {
+    assertMainWindowSender(event, 'bind-transcript-directory-draft', options.getMainWindow)
+    try {
+      if (typeof token !== 'string' || !isSafeStorageId(projectId)) throw new FileStorageError('FILE_STORAGE_INVALID', 'Invalid directory token or project ID')
+      pruneDraftDirectories()
+      const draft = draftDirectories.get(token)
+      if (!draft) throw new FileStorageError('FILE_STORAGE_MISSING', 'The selected directory expired; choose it again')
+      draftDirectories.delete(token)
+      return { ok: true, status: await getFileStorageService().configureTranscriptDirectory(draft.path, projectId) }
     } catch (error) { return failure(error) }
   })
 

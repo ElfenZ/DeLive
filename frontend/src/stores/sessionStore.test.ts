@@ -125,6 +125,25 @@ describe('sessionStore patch correction runner', () => {
     })
   })
 
+  it('resolves current linked topic context for a new run without replacing the ASR snapshot', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const { useSettingsStore } = await import('./settingsStore')
+    const { STORAGE_KEYS } = await import('../utils/storageShared')
+    const topics = [{ id: 'topic', name: 'Current topic', emoji: '', createdAt: 1, updatedAt: 2,
+      context: { background: 'Updated background', glossary: [{ id: 't', target: 'DIFY' }] } }]
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === STORAGE_KEYS.TOPICS ? JSON.stringify(topics) : null })
+    const original = { schemaVersion: 2 as const, topicBackgrounds: [], glossary: [],
+      correctionGuidance: '', useForAiCorrection: true, useForSoniox: false }
+    const source = session({ projectIds: ['topic'], meetingContext: original })
+    useSessionStore.setState({ sessions: [source] })
+    correction.requestCorrectionShard.mockResolvedValue({ patches: [] })
+    await useSessionStore.getState().startSessionQuickCorrection(source.id)
+    expect(correction.createCorrectionConfigSnapshot).toHaveBeenCalledWith(useSettingsStore.getState().settings,
+      expect.objectContaining({ topicBackgrounds: [expect.objectContaining({ background: 'Updated background' })],
+        glossary: [expect.objectContaining({ target: 'DIFY' })] }))
+    expect(useSessionStore.getState().sessions[0].meetingContext).toEqual(original)
+  })
+
   it('returns the completed session id and persists effective recording duration', async () => {
     vi.stubGlobal('window', { electronAPI: undefined })
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
@@ -275,6 +294,99 @@ describe('sessionStore patch correction runner', () => {
     expect(changed.correction?.published?.patches.map((patch) => patch.state)).toEqual(['reverted', 'applied'])
     expect(changed.postProcess).toEqual(summary)
     expect(resolveTranscriptArtifactSourceState(summary, resolveTranscriptText(changed, 'auto'))).toBe('stale')
+  })
+
+  it('saves a multi-location batch as one publication revision with a shared expected snapshot', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const source = session({ transcript: '需要侍应新的工作。'.repeat(4) })
+    useSessionStore.setState({ sessions: [source], correctionInFlight: {} })
+    const stride = '需要侍应新的工作。'.length
+    const edits = [2, 2 + stride].map((start) => ({ sourceStart: start, sourceEnd: start + 2, sourceText: '侍应', replacement: '适应' }))
+    await useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, await correctionExpectation(source))
+    const current = useSessionStore.getState().sessions[0]
+    expect(current.transcript).toBe(source.transcript)
+    expect(repository.checkpointCorrection).toHaveBeenCalledTimes(1)
+    expect(current.correction?.published).toMatchObject({ revision: 1, model: 'manual', stats: { applied: 2, reverted: 0, rejected: 0 } })
+    expect(current.correction?.published?.patches.map((patch) => patch.sourceStart)).toEqual([2, 2 + stride])
+    expect(current.correction?.correctedText).toBe(`需要适应新的工作。需要适应新的工作。${'需要侍应新的工作。'.repeat(2)}`)
+  })
+
+  it('keeps a batch of draft candidates to one revision without publishing', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const source = session({ transcript: '需要侍应新的工作。'.repeat(4) })
+    useSessionStore.setState({ sessions: [source], correctionInFlight: {} })
+    await useSessionStore.getState().detectSessionCorrectionIssues(source.id)
+    const before = useSessionStore.getState().sessions[0].correction!.draft!.revision
+    await useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits: [
+      { sourceStart: 2, sourceEnd: 4, sourceText: '侍应', replacement: '适应' },
+      { sourceStart: 11, sourceEnd: 13, sourceText: '侍应', replacement: '适应' },
+    ] }, await correctionExpectation(useSessionStore.getState().sessions[0]))
+    const current = useSessionStore.getState().sessions[0]
+    expect(current.correction?.published).toBeUndefined()
+    expect(current.correction?.draft?.revision).toBe(before + 1)
+    expect(current.correction?.draft?.proposedPatches.filter((patch) => patch.origin === 'manual')).toHaveLength(2)
+    expect(current.correction?.draft?.proposedPatches.filter((patch) => patch.replacement === '适应')).toHaveLength(2)
+  })
+
+  it('rejects stale, hash-changed and busy batch saves without partial writes', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const source = session({ transcript: '需要侍应新的工作。'.repeat(4) })
+    useSessionStore.setState({ sessions: [source], correctionInFlight: {} })
+    const edits = [
+      { sourceStart: 2, sourceEnd: 4, sourceText: '侍应', replacement: '适应' },
+      { sourceStart: 11, sourceEnd: 13, sourceText: '侍应', replacement: '适应' },
+    ]
+    const expected = await correctionExpectation(source)
+    await useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, expected)
+    const committed = useSessionStore.getState().sessions[0]
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits: [{ ...edits[1], replacement: '适配' }] }, expected)).rejects.toThrow('revision-mismatch')
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, { ...await correctionExpectation(committed), baseTranscriptHash: 'old' })).rejects.toThrow('source-hash-mismatch')
+    useSessionStore.setState({ correctionInFlight: { [source.id]: true } })
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, await correctionExpectation(committed))).rejects.toThrow('busy')
+    expect(useSessionStore.getState().sessions[0].correction?.published?.revision).toBe(1)
+    expect(useSessionStore.getState().sessions[0].correction?.published?.patches).toHaveLength(2)
+    useSessionStore.setState({ correctionInFlight: {} })
+  })
+
+  it('does not commit partial batch changes when persistence fails and recovers on retry', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const source = session({ transcript: '需要侍应新的工作。'.repeat(4) })
+    useSessionStore.setState({ sessions: [source], correctionInFlight: {} })
+    const edits = [
+      { sourceStart: 2, sourceEnd: 4, sourceText: '侍应', replacement: '适应' },
+      { sourceStart: 11, sourceEnd: 13, sourceText: '侍应', replacement: '适应' },
+    ]
+    const expected = await correctionExpectation(source)
+    repository.checkpointCorrection.mockRejectedValueOnce(new Error('disk full'))
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, expected)).rejects.toThrow('disk full')
+    expect(useSessionStore.getState().sessions[0]).toBe(source)
+    await useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, expected)
+    expect(useSessionStore.getState().sessions[0].correction?.published?.patches).toHaveLength(2)
+    expect(repository.checkpointCorrection).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires one batch-level conflict confirmation before a single atomic commit', async () => {
+    const { useSessionStore } = await import('./sessionStore')
+    const source = session({ transcript: '需要侍应新的工作。'.repeat(4) })
+    useSessionStore.setState({ sessions: [source], correctionInFlight: {} })
+    await useSessionStore.getState().saveSessionManualCorrection(source.id, { sourceStart: 2, sourceEnd: 4, sourceText: '侍应', replacement: '适应' }, await correctionExpectation(source))
+    const committed = useSessionStore.getState().sessions[0]
+    const patchId = committed.correction!.published!.patches[0].id
+    const edits = [
+      { sourceStart: 1, sourceEnd: 4, sourceText: '要侍应', replacement: '要适应' },
+      { sourceStart: 11, sourceEnd: 13, sourceText: '侍应', replacement: '适应' },
+    ]
+    const expected = await correctionExpectation(committed)
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits }, expected)).rejects.toThrow('confirmation-required')
+    expect(useSessionStore.getState().sessions[0].correction?.published?.revision).toBe(1)
+    expect(useSessionStore.getState().sessions[0].correction?.published?.patches).toHaveLength(1)
+    await useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, { edits, confirmedConflictIds: [patchId] }, expected)
+    const changed = useSessionStore.getState().sessions[0]
+    expect(changed.correction?.published?.revision).toBe(2)
+    expect(changed.correction?.published?.patches.find((patch) => patch.id === patchId)?.state).toBe('reverted')
+    expect(changed.correction?.published?.patches.filter((patch) => patch.state === 'applied')).toHaveLength(2)
+    expect(changed.correction?.correctedText).toContain('要适应')
+    expect(changed.correction?.correctedText).toContain('适应新的工作')
   })
   it('blocks duplicate streaming/non-streaming questions and deletion of the pending thread before any request or mutation', async () => {
     const { useSessionStore } = await import('./sessionStore')

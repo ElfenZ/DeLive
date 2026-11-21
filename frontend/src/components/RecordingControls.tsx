@@ -6,10 +6,9 @@ import { useSessionStore } from '../stores/sessionStore'
 import { buildProviderConnectConfig, isProviderConfigured } from '../utils/providerConfig'
 import { getProviderName } from '../utils/providerI18n'
 import { StatusIndicator, Switch } from './ui'
-import type { MeetingContextOverride, ProviderConfigData } from '../types'
+import type { ProviderConfigData } from '../types'
 import type { ASRVendor } from '../types/asr'
-import { MeetingContextEditor } from './MeetingContextEditor'
-import { getDefaultSettings } from '../utils/storageShared'
+import { TopicContextSummary } from './TopicContextSummary'
 import { supportsLiveSpeakerDiarizationQuickToggle } from '../utils/providerMetadata'
 
 const TRANSLATION_OPTIONS = [
@@ -25,7 +24,7 @@ const TRANSLATION_OPTIONS = [
 
 interface RecordingControlsProps {
   onError: (message: string) => void
-  startRecording: (meetingContextOverride?: MeetingContextOverride) => Promise<boolean>
+  startRecording: () => Promise<boolean>
   pauseRecording: () => Promise<void>
   resumeRecording: () => Promise<void>
   stopRecording: () => Promise<string | null>
@@ -46,7 +45,6 @@ export function RecordingControls({
   const { settings, availableProviders } = useSettingsStore()
   const { recordingState, currentTranscript } = useSessionStore()
   const [showQuickSettings, setShowQuickSettings] = useState(false)
-  const [meetingContextOverride, setMeetingContextOverride] = useState<MeetingContextOverride>({ mode: 'inherit' })
 
   const currentVendor = settings.currentVendor || 'soniox'
   const currentProvider = availableProviders.find(p => p.id === currentVendor)
@@ -91,10 +89,7 @@ export function RecordingControls({
         onError(t.recording.configureApiFirst)
         return
       }
-      const contextAtStart = meetingContextOverride
-      void startRecording(contextAtStart).then((started) => {
-        if (started) setMeetingContextOverride((current) => current === contextAtStart ? { mode: 'inherit' } : current)
-      }).catch((error: unknown) => onError(error instanceof Error ? error.message : String(error)))
+      void startRecording().catch((error: unknown) => onError(error instanceof Error ? error.message : String(error)))
     }
   }
 
@@ -242,19 +237,7 @@ export function RecordingControls({
       )}
 
       {isIdle && hasApiKey && (
-        <details className="rounded-xl border border-border/70 bg-muted/20 p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-foreground">
-            {t.settings.oneShotContextTitle}
-          </summary>
-          <div className="pt-4">
-            <MeetingContextEditor
-              t={t}
-              globalConfig={settings.meetingContext || getDefaultSettings().meetingContext!}
-              value={meetingContextOverride}
-              onChange={setMeetingContextOverride}
-            />
-          </div>
-        </details>
+        <TopicContextSummary />
       )}
 
       {/* Quick settings panel (recording state) */}

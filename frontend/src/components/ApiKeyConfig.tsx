@@ -225,8 +225,7 @@ export function ApiKeyConfig({ isOpen, onClose, mode = 'modal', onViewChangelog 
         ? {
             ...providerConfig,
             meetingContext: resolveMeetingContextSnapshot(
-              meetingContextConfig,
-              aiPostProcessConfig.glossary,
+              [], [], { ...settings, meetingContext: meetingContextConfig, aiPostProcess: aiPostProcessConfig },
             ),
           }
         : providerConfig

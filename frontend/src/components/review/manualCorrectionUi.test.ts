@@ -8,6 +8,7 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
   it('persists canonical edits, confirms conflicts/reruns and preserves old results across failure, pause, abandon and late response', async () => {
     const workspace = path.resolve(__dirname, '../../../..')
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-manual-ui-'))
+    if (process.env.DELIVE_REVIEW_CAPTURE_DIR) await fs.promises.mkdir(process.env.DELIVE_REVIEW_CAPTURE_DIR, { recursive: true })
     const version = JSON.parse(await fs.promises.readFile(path.join(workspace, 'package.json'), 'utf8')).version
     const seed = `
       (async () => {
@@ -22,6 +23,8 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
           { ...base, id: 'legacy', title: 'UI Legacy', transcript: 'legacy prefix original. ' + padding, correction: { status: 'done', mode: 'quick', legacy: { correctedText: 'Previous legacy body', source: 'v3-corrected-text' } } },
           { ...base, id: 'many', title: 'UI Many Edits', transcript: Array.from({ length: 120 }, (_, i) => 't' + String(i).padStart(3, '0')).join(' ') + '\\n' + padding.repeat(32) },
           { ...base, id: 'manual-review', title: 'UI Manual Review', transcript: 'review start alpha beta tail. ' + padding },
+          { ...base, id: 'multiselect', title: 'UI Multiple Matches', transcript: 'alpha unchanged words. '.repeat(15) + padding.repeat(8) },
+          { ...base, id: 'pages', title: 'UI Paged Matches', transcript: 'alpha unchanged words. '.repeat(105) + padding.repeat(32) },
         ];
         const pub = records[1], sourceHash = await hash(pub.transcript);
         const patch = { id: 'beta', shardId: 's', op: 'replace', sourceStart: 12, sourceEnd: 16, sourceText: 'beta', replacement: 'BETA', sourceTextHash: sourceHash, category: 'asr-substitution', reason: 'Synthetic correction', state: 'applied', origin: 'ai', locationVerified: true };
@@ -45,6 +48,17 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
             sourceText: 'alpha', replacement: 'ALPHA', sourceTextHash: reviewHash, state: 'proposed' }],
           rejectedPatches: [{ ...placeholder, id: 'review-rejected', sourceTextHash: reviewHash }],
         } };
+        const bulkReview = JSON.parse(JSON.stringify(review)); bulkReview.id = 'bulk-review'; bulkReview.title = 'UI Batch Review'; bulkReview.transcript = 'review start alpha beta alpha beta tail. ' + padding.repeat(8);
+        const bulkReviewHash = await hash(bulkReview.transcript); bulkReview.correction.draft.baseTranscriptHash = bulkReviewHash; bulkReview.correction.draft.runId = 'bulk-review-run';
+        for (const item of [...bulkReview.correction.draft.proposedPatches, ...bulkReview.correction.draft.rejectedPatches]) item.sourceTextHash = bulkReviewHash;
+        records.push(bulkReview);
+        const groupedReview = JSON.parse(JSON.stringify(bulkReview)); groupedReview.id = 'grouped-review'; groupedReview.title = 'UI Grouped Review'; groupedReview.correction.draft.proposedPatches.push({ ...groupedReview.correction.draft.proposedPatches[0], id: 'review-alpha-2', sourceStart: 24, sourceEnd: 29 }); records.push(groupedReview);
+        const grouped = { ...base, id: 'grouped', title: 'UI Grouped Corrections', transcript: '蓝图。'.repeat(28) + padding.repeat(8) };
+        const groupedHash = await hash(grouped.transcript);
+        const groupedPatches = Array.from({ length: 28 }, (_, i) => ({ ...patch, id: 'group-' + i, shardId: 'manual', sourceStart: i * 3, sourceEnd: i * 3 + 2, sourceText: '蓝图', replacement: i === 26 ? '地图' : '岚图', sourceTextHash: groupedHash, origin: i === 25 ? 'ai' : 'manual', state: i === 27 ? 'reverted' : 'applied' }));
+        let groupedText = grouped.transcript; for (const item of [...groupedPatches].reverse()) if (item.state === 'applied') groupedText = groupedText.slice(0, item.sourceStart) + item.replacement + groupedText.slice(item.sourceEnd);
+        grouped.correction = { status: 'done', mode: 'quick', published: { id: 'grouped-publication', formatVersion: 1, revision: 1, baseTranscriptHash: groupedHash, outputTextHash: await hash(groupedText), correctedText: groupedText, model: 'manual', completedAt: now, patches: [...groupedPatches, { ...placeholder, id: 'group-rejected', sourceTextHash: groupedHash, modelIntent: { ...rejected.modelIntent, oldText: '蓝图', replacement: '岚图' } }], stats: { applied: 27, reverted: 1, rejected: 1 } } };
+        records.push(grouped);
         localStorage.setItem('desktoplive_topics', JSON.stringify([{ id: 'long-folder', name: 'Long folder name that must never hide counts or menu controls'.repeat(3), emoji: '', createdAt: now, updatedAt: now }]));
         const db = await new Promise((resolve, reject) => { const r = indexedDB.open('delive-app', 4); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
         await new Promise((resolve, reject) => { const tx = db.transaction(['sessions', 'settings'], 'readwrite'); for (const record of records) tx.objectStore('sessions').put(record);
@@ -60,14 +74,16 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
         const click = async (text, scope = document) => { await wait(() => button(text, scope) && !button(text, scope).disabled, text); const b = button(text, scope); b.scrollIntoView({ block: 'nearest' }); b.focus(); b.click(); await sleep(40); };
         const input = (element, value) => { const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })); };
         const read = async id => { const db = await new Promise(resolve => { const r = indexedDB.open('delive-app', 4); r.onsuccess = () => resolve(r.result); }); const record = await new Promise(resolve => { const r = db.transaction('sessions').objectStore('sessions').get(id); r.onsuccess = () => resolve(r.result); }); db.close(); return record; };
-        const open = async title => { const row = () => document.querySelector('[role=button][aria-label="' + title + '"]'); if (!row()?.getClientRects().length && button('Back to list')) await click('Back to list'); await wait(() => row()?.getClientRects().length, title); row().scrollIntoView({ block: 'nearest' }); row().click(); await wait(() => document.querySelector('#session-review-title')?.textContent === title, title + ' selected'); await click('AI Correction'); };
+        const showCorrection = async () => { if (button('AI Correction')?.getAttribute('aria-expanded') !== 'true') await click('AI Correction'); };
+        const open = async title => { const row = () => document.querySelector('[role=button][aria-label="' + title + '"]'); if (!row()?.getClientRects().length && button('Back to list')) await click('Back to list'); await wait(() => row()?.getClientRects().length, title); row().scrollIntoView({ block: 'nearest' }); row().click(); await wait(() => document.querySelector('#session-review-title')?.textContent === title, title + ' selected'); await showCorrection(); };
         const dialog = () => document.querySelector('[role=dialog][aria-labelledby=manual-correction-title]');
         const replacement = () => dialog().querySelector('textarea:not([readonly])');
-        const locate = async (query, index = 0) => { input(dialog().querySelector('input:not([type=radio])'), query); await wait(() => dialog().querySelectorAll('input[type=radio]').length > index, 'locations for ' + query); dialog().querySelectorAll('input[type=radio]')[index].click(); await sleep(30); };
+        const locate = async (query, index = 0) => { input(dialog().querySelector('input:not([type=checkbox])'), query); await wait(() => dialog().querySelectorAll('input[type=checkbox]').length > index, 'locations for ' + query); const box = dialog().querySelectorAll('input[type=checkbox]')[index]; if (!box.checked) box.click(); await sleep(30); };
         const chooseSelection = async (start, end) => { await click('Original selection / insertion point', dialog()); const source = dialog().querySelector('textarea[readonly]'); source.focus(); source.setSelectionRange(start, end); source.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true })); await click(start === end ? 'Use insertion point' : 'Use selection', dialog()); };
         const add = async () => { await click('Add correction'); await wait(dialog, 'manual editor'); };
         const save = async () => { await click('Save and apply', dialog()); await wait(() => !dialog(), 'manual publication'); };
-        window.ui = { sleep, assert, wait, button, click, input, read, open, dialog, replacement, locate, chooseSelection, add, save };
+        const theme = async value => { const toggle=document.querySelector('button[aria-label="Switch to '+value+' mode"]'); if(toggle) toggle.click(); await wait(()=>document.documentElement.classList.contains('dark')===(value==='dark'),'theme change'); await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))); };
+        window.ui = { sleep, assert, wait, button, click, input, read, open, dialog, replacement, locate, chooseSelection, add, save, theme, showCorrection };
         await wait(() => button('Test Configuration'), 'initial settings gate'); await click('Review');
       })()
     `
@@ -76,8 +92,8 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
         const { assert, wait, button, click, input, read, open, dialog, replacement, locate, chooseSelection, add, save, sleep } = window.ui;
         let requests = 0; window.fetch = async () => { requests++; throw new Error('Manual-only operation unexpectedly requested AI'); };
         await open('UI Manual Only'); await add();
-        input(dialog().querySelector('input:not([type=radio])'), 'alpha'); await wait(() => dialog().querySelectorAll('input[type=radio]').length === 2, 'repeated matches');
-        assert(button('Save and apply', dialog()).disabled && !dialog().querySelector('input[type=radio]:checked'), 'repeated search silently chose first location');
+        input(dialog().querySelector('input:not([type=checkbox])'), 'alpha'); await wait(() => dialog().querySelectorAll('input[type=checkbox]').length === 2, 'repeated matches');
+        assert(button('Save and apply', dialog()).disabled && !dialog().querySelector('input[type=checkbox]:checked'), 'repeated search silently chose first location');
         const controls = Array.from(dialog().querySelectorAll('button,input,textarea')).filter(e => !e.disabled && e.getClientRects().length); controls[0].focus(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })); assert(dialog().contains(document.activeElement), 'editor focus escaped');
         await locate('alpha', 1); input(replacement(), 'ALPHA'); await save();
         const first = await read('manual'), manualId = first.correction.published.patches[0].id;
@@ -95,7 +111,7 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
         await add(); await locate('alpha'); input(replacement(), 'alpha'); await click('Save and apply', dialog()); await wait(() => dialog().textContent.includes('must differ'), 'no-op rejection'); await click('Cancel', dialog());
         await add(); await chooseSelection(0, original.length); input(replacement(), 'smaller text'); await click('Save and apply', dialog()); await wait(() => dialog().textContent.includes('total edit ratio'), 'aggregate safety'); await click('Cancel', dialog());
         assert(JSON.stringify((await read('manual')).correction.published) === stable && requests === 0, 'invalid or cancelled edit changed publication');
-        await click('Transcript'); await click('Summary'); await click('AI Correction'); assert(button('Applied 3'), 'manual changes lost across tabs');
+        await click('Transcript'); await click('Summary'); await window.ui.showCorrection(); assert(button('Applied 3'), 'manual changes lost across tabs');
         await open('UI Rejections'); await click('Rejected 2');
         await click('Revalidate and apply', document.querySelector('[data-correction-patch=reject-alpha]')); await wait(dialog, 'verified recovery'); assert(!button('Save and apply', dialog()).disabled, 'verified location was not revalidated'); await save(); await wait(() => document.querySelector('[data-correction-patch=reject-alpha]')?.textContent.includes('Manually handled'), 'recovery label');
         await click('Locate and apply', document.querySelector('[data-correction-patch=reject-historical]')); await wait(dialog, 'historical recovery'); assert(button('Save and apply', dialog()).disabled && dialog().textContent.includes('no reliable source range'), 'historical placeholder became a location'); await locate('gamma'); input(replacement(), 'GAMMA'); await save();
@@ -111,11 +127,94 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
         await open('UI Manual Review'); await add(); await locate('beta'); input(replacement(), 'BETA'); await click('Save candidate', dialog()); await wait(() => !dialog(), 'manual candidate saved');
         const draft = await read('manual-review'); assert(!draft.correction.published && draft.correction.draft.proposedPatches.length === 2, 'manual candidate published before review');
         await click('Review candidate: alpha'); await click('Unselected 1'); const inline = document.querySelector('textarea[aria-label="Suggested replacement"]'); input(inline, 'A'); inline.focus(); await click('Selected 1');
-        await click('Transcript'); await click('Summary'); await click('AI Correction'); await wait(() => button('Selected 1') && button('Unselected 1'), 'manual review choices survived unmount');
+        await click('Transcript'); await click('Summary'); await window.ui.showCorrection(); await wait(() => button('Selected 1') && button('Unselected 1'), 'manual review choices survived unmount');
         await click('Apply 1 locally'); await wait(async () => Boolean((await read('manual-review')).correction.published), 'review publication');
         const reviewed = await read('manual-review'); assert(reviewed.transcript === draft.transcript && reviewed.correction.published.stats.applied === 1 && reviewed.correction.published.stats.reverted === 1 && reviewed.correction.published.stats.rejected === 1 && reviewed.correction.published.correctedText.includes('alpha BETA'), 'Review ignored candidate selection or lost rejection');
         assert(requests === 0, 'manual review called AI');
         return ['manual-only add/edit/revert/restore, repeated locations, insert/delete, Unicode/no-op/aggregate guard', 'canonical immutable original, focus, tabs, rejection evidence and summary mismatch', 'atomic conflict replacement/cancel and restored overlap confirmation', 'manual Review candidates, blur save, selection retention and publication without AI'];
+      })()
+    `
+    const multiselect = `
+      (async () => {
+        const { assert, wait, button, click, input, read, open, dialog, replacement, locate, chooseSelection, add, save } = window.ui;
+        await open('UI Multiple Matches'); const original = (await read('multiselect')).transcript;
+        await add(); await locate('alpha', 0); await locate('alpha', 1); await locate('alpha', 2);
+        dialog().querySelectorAll('input[type=checkbox]')[1].click();
+        await wait(() => dialog().textContent.includes('15 matches, 2 selected.'), 'two selected');
+        assert(dialog().querySelectorAll('[aria-label="Correction preview"] del').length === 2, 'multi preview missing');
+        input(replacement(), 'ALPHA'); const saveButton = button('Save and apply', dialog()); saveButton.click(); saveButton.click(); await wait(() => !dialog(), 'double click batch save');
+        let record = await read('multiselect'); assert(record.transcript === original && record.correction.published.revision === 1 && record.correction.published.patches.length === 2, 'batch partially saved or double published');
+        assert(record.correction.published.patches.every(p => p.sourceStart === 0 || p.sourceStart === 46) && record.correction.published.correctedText.split('ALPHA').length === 3, 'unselected matches changed');
+        await add(); await locate('alpha'); input(replacement(), 'ALPHA'); await click('Select all matches', dialog()); await wait(() => dialog().textContent.includes('15 matches, 15 selected.'), 'all selected');
+        await click('Clear selection', dialog()); assert(button('Save and apply', dialog()).disabled, 'clear retained hidden targets');
+        await locate('alpha', 1); await chooseSelection(original.length, original.length); input(replacement(), '!');
+        await click('Search original', dialog()); assert(dialog().textContent.includes('15 matches, 1 selected.'), 'mode mixed selection targets');
+        input(dialog().querySelector('input:not([type=checkbox])'), 'unchanged'); await wait(() => button('Save and apply', dialog()).disabled, 'query reset');
+        await locate('alpha'); await click('Select all matches', dialog()); input(replacement(), 'A'.repeat(1000));
+        const stable = JSON.stringify((await read('multiselect')).correction.published); await click('Save and apply', dialog());
+        await wait(() => dialog().querySelector('[role=alert]'), 'batch safety rejection'); assert(!document.querySelector('#action-dialog-title') && replacement().value.length === 1000 && dialog().textContent.includes('15 matches, 15 selected.'), 'failure lost inputs or requested unsafe confirmation');
+        assert(JSON.stringify((await read('multiselect')).correction.published) === stable, 'failed batch mutated'); input(replacement(), 'Alpha'); await save();
+        record = await read('multiselect'); assert(record.transcript === original && record.correction.published.patches.length === 15 && record.correction.published.revision === 2, 'all matches not atomic');
+        await open('UI Manual Only'); await open('UI Multiple Matches'); assert(button('Applied 15'), 'reopen lost batch');
+        await add(); await locate('alpha unchanged'); await click('Select all matches', dialog()); input(replacement(), 'ALPHA unchanged');
+        const beforeConflict = JSON.stringify((await read('multiselect')).correction.published); await click('Save and apply', dialog()); await wait(() => document.querySelector('#action-dialog-title'), 'batch conflicts');
+        const conflictText = document.querySelector('[role=dialog][aria-labelledby=action-dialog-title]').textContent; assert(conflictText.includes('15 locations') && conflictText.split('Alpha').length === 16, 'batch conflicts omitted or duplicated items');
+        await click('Cancel replacement'); assert(JSON.stringify((await read('multiselect')).correction.published) === beforeConflict, 'batch conflict cancel wrote data');
+        await click('Save and apply', dialog()); await click('Revert overlaps and apply'); await wait(() => !dialog(), 'unified batch confirmation');
+        assert((await read('multiselect')).correction.published.stats.reverted === 15 && (await read('multiselect')).correction.published.stats.applied === 15, 'batch conflicts not saved together');
+        await open('UI Paged Matches'); await add(); await locate('alpha'); await click('Select all matches', dialog()); input(replacement(), 'ALPHA');
+        assert(dialog().querySelectorAll('input[type=checkbox]').length === 100 && dialog().textContent.includes('105 matches, 105 selected.'), 'all selection limited to visible page');
+        await click('More locations', dialog()); assert(dialog().querySelectorAll('input[type=checkbox]:checked').length === 105, 'hidden matches not selected');
+        await click('Save and apply', dialog()); await wait(() => dialog().textContent.includes('number of edits'), 'count limit'); assert(!(await read('pages')).correction && replacement().value === 'ALPHA', 'count failure left partial writes');
+        await click('Clear selection', dialog()); await locate('alpha', 104);
+        const transaction = IDBDatabase.prototype.transaction; IDBDatabase.prototype.transaction = function(names, mode, ...args) { if (mode === 'readwrite' && (names === 'sessions' || Array.from(names).includes('sessions'))) throw new Error('Synthetic disk full'); return transaction.call(this, names, mode, ...args); };
+        await click('Save and apply', dialog()); await wait(() => dialog().textContent.includes('Synthetic disk full'), 'storage failure'); IDBDatabase.prototype.transaction = transaction;
+        assert(!(await read('pages')).correction && replacement().value === 'ALPHA' && dialog().querySelectorAll('input[type=checkbox]:checked').length === 1, 'disk failure lost input or partially saved');
+        await save(); assert((await read('pages')).correction.published.patches[0].sourceStart === 104 * 23, 'last page coordinates wrong');
+        const movedId = (await read('pages')).correction.published.patches[0].id; await click('Edit', document.querySelector('[data-correction-patch="' + movedId + '"]')); await wait(dialog, 'move editor');
+        await click('More locations', dialog()); dialog().querySelectorAll('input[type=checkbox]')[104].click(); await locate('alpha', 0); await locate('alpha', 1);
+        assert(dialog().textContent.includes('original edit will move to position 1'), 'move preview omitted original identity change'); await save();
+        const moved = await read('pages'); assert(moved.correction.published.patches.length === 2 && moved.correction.published.patches.find(p => p.id === movedId).sourceStart === 0, 'batch move reused identity more than once');
+        await open('UI Batch Review'); await add(); await locate('beta'); await locate('beta', 1); input(replacement(), 'BETA'); await click('Save candidate', dialog()); await wait(() => !dialog(), 'batch review save');
+        const draft = await read('bulk-review'); assert(draft.correction.draft.revision === 2 && draft.correction.draft.proposedPatches.length === 3 && !draft.correction.published, 'batch candidates not one draft revision');
+        await click('Edit', document.querySelector('[data-correction-patch="review-alpha"]')); await wait(dialog, 'review edit'); await click('Select all matches', dialog()); input(replacement(), 'Alpha'); await click('Save candidate', dialog()); await wait(() => !dialog(), 'batch same range review edit');
+        await click('Apply 4 locally'); await wait(async () => Boolean((await read('bulk-review')).correction.published), 'batch Review publish');
+        assert((await read('bulk-review')).correction.published.correctedText.includes('Alpha BETA Alpha BETA'), 'review fields not synchronized for every target');
+        assert((await read('multiselect')).transcript === original, 'batch mutated original');
+        return ['15 matches: select two, deselect, multi preview, double save, all/clear/query reset/mode isolation, safety failure retains input, reopen persistence, unified conflict confirmation/cancel', '105 matches: select all beyond pagination and count-limit atomic failure', 'batch Review candidates and all saved-range state synchronization'];
+      })()
+    `
+    const grouped = `
+      (async () => {
+        let stage = 'initial'; try {
+        const { assert, wait, button, click, input, read, open, dialog, replacement, save } = window.ui;
+        await open('UI Grouped Corrections'); const before = await read('grouped');
+        const workspace = () => document.querySelector('[data-correction-workspace]'), group = () => workspace().querySelector('[data-correction-group]');
+        assert(workspace().querySelectorAll('[data-correction-group]').length === 1 && group().querySelector('summary').textContent.includes('25 occurrences'), 'identical edits did not group');
+        assert(workspace().querySelectorAll('article').length === 27, 'collapsed group lost IDs'); assert(!group().open && !group().querySelector('article').checkVisibility(), 'collapsed group shows repeated cards');
+        assert(workspace().querySelector('[data-correction-patch=group-25]') && !workspace().querySelector('[data-correction-patch=group-25]').closest('[data-correction-group]'), 'AI merged into manual');
+        assert(workspace().querySelector('[data-correction-patch=group-26]') && !workspace().querySelector('[data-correction-patch=group-26]').closest('[data-correction-group]'), 'different replacements merged');
+        group().querySelector('summary').focus(); assert(document.activeElement === group().querySelector('summary'), 'group summary not keyboard focusable'); group().querySelector('summary').click();
+        assert(group().open && group().querySelectorAll('article').length === 25 && group().querySelector('[data-correction-patch=group-24]').textContent.includes('Original position 73'), 'group positions not inspectable');
+        group().querySelector('[data-correction-patch=group-24] details summary').click(); assert(group().textContent.includes('Synthetic correction'), 'group context missing');
+        assert(JSON.stringify((await read('grouped')).correction) === JSON.stringify(before.correction), 'expanding group mutated stored patches');
+        await click('Revert', group().querySelector('[data-correction-patch=group-24]')); await wait(() => group()?.querySelector('summary').textContent.includes('24 occurrences'), 'group decrement');
+        stage = 'reverted occurrence';
+        let record = await read('grouped'); assert(record.correction.published.patches.length === before.correction.published.patches.length && record.correction.published.patches.filter(p=>p.state==='applied').length === 26 && record.transcript === before.transcript, 'one occurrence revert mutated group');
+        await click('Reverted 2'); assert(group()?.querySelector('summary').textContent.includes('2 occurrences'), 'mixed applied/reverted groups'); group().querySelector('summary').click();
+        stage = 'restore occurrence';
+        await click('Apply', group().querySelector('[data-correction-patch=group-24]')); await wait(async () => (await read('grouped')).correction.published.stats.applied === 27, 'restore group occurrence'); await click('Applied 27');
+        assert(!group().open && group().querySelector('summary').textContent.includes('25 occurrences'), 'restored count wrong'); group().querySelector('summary').click();
+        stage = 'edit occurrence';
+        await click('Edit', group().querySelector('[data-correction-patch=group-1]')); await wait(dialog, 'group single editor'); input(replacement(),'蓝天'); await save();
+        assert(group().querySelector('summary').textContent.includes('24 occurrences') && !workspace().querySelector('[data-correction-patch=group-1]').closest('[data-correction-group]'), 'editing one occurrence did not split presentation');
+        record = await read('grouped'); assert(record.correction.published.patches.find(p=>p.id==='group-1').replacement==='蓝天' && record.correction.published.patches.filter(p=>p.origin==='manual'&&p.state==='applied'&&p.replacement==='岚图').length===24, 'editing group changed other occurrences');
+        await click('Edit', workspace().querySelector('[data-correction-patch=group-1]')); await wait(dialog, 'restore edited occurrence'); input(replacement(),'岚图'); await save(); assert(group().querySelector('summary').textContent.includes('25 occurrences'), 'same correction did not regroup');
+        stage = 'rejected and review';
+        await click('Rejected 1'); assert(!workspace().querySelector('[data-correction-group]') && workspace().querySelector('[data-correction-patch=group-rejected]'), 'rejected evidence merged');
+        await open('UI Grouped Review'); assert(!workspace().querySelector('[data-correction-group]') && workspace().querySelectorAll('textarea[aria-label="Suggested replacement"]').length === 2, 'draft Review fields grouped');
+        return ['published duplicates: collapsed occurrence summary, origin/replacement/state isolation, expandable exact positions/context, keyboard focus, individual revert/restore/edit and unchanged stored IDs'];
+        } catch(error) { throw new Error('Grouping stage '+stage+': '+error.message); }
       })()
     `
     const configure = (model: string) => `
@@ -202,12 +301,31 @@ describe.runIf(process.platform === 'win32')('manual corrections in the isolated
         win = new BrowserWindow({ show: false, frame: false, width: 1440, height: 950, webPreferences: { backgroundThrottling: false, preload: ${JSON.stringify(path.join(root, 'preload.cjs'))}, contextIsolation: true, nodeIntegration: false } });
         win.webContents.on('console-message', event => { if (event.level === 'error') console.error('MANUAL_RENDERER', event.message); });
         const url = ${JSON.stringify(path.join(workspace, 'frontend/dist/index.html'))}; await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(seed)}); await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(helpers)});
-        const results = await win.webContents.executeJavaScript(${JSON.stringify(manual)}); await win.webContents.executeJavaScript(${JSON.stringify(configure('UI model'))}); await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(helpers)}); await win.webContents.executeJavaScript(${JSON.stringify(transport)}); results.push(...await win.webContents.executeJavaScript(${JSON.stringify(reruns)}));
+        const results = await win.webContents.executeJavaScript(${JSON.stringify(manual)}); results.push(...await win.webContents.executeJavaScript(${JSON.stringify(multiselect)})); results.push(...await win.webContents.executeJavaScript(${JSON.stringify(grouped)})); await win.webContents.executeJavaScript(${JSON.stringify(configure('UI model'))}); await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(helpers)}); await win.webContents.executeJavaScript(${JSON.stringify(transport)}); results.push(...await win.webContents.executeJavaScript(${JSON.stringify(reruns)}));
         await win.webContents.executeJavaScript(${JSON.stringify(configure('UI model changed'))}); await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(helpers)}); await win.webContents.executeJavaScript(${JSON.stringify(transport)}); results.push(...await win.webContents.executeJavaScript(${JSON.stringify(rebuilt)}));
         await win.webContents.executeJavaScript('(async()=>{await window.ui.click("Expand sidebar"); await window.ui.wait(()=>Math.abs(document.querySelector("aside").getBoundingClientRect().width-176)<0.5,"expanded width"); window.ui.assert(Array.from(document.querySelectorAll("aside nav[role=navigation] button")).every(b=>b.title===b.getAttribute("aria-label")),"truncated navigation lacks full tooltip");})()');
         await win.loadFile(url); await win.webContents.executeJavaScript(${JSON.stringify(helpers)}); await win.webContents.executeJavaScript(${JSON.stringify(transport)});
         await win.webContents.executeJavaScript('(async()=>{window.ui.assert(document.querySelector("aside").getBoundingClientRect().width===176,"existing expanded preference lost on restart"); await window.ui.click("Collapse sidebar"); await window.ui.wait(()=>Math.abs(document.querySelector("aside").getBoundingClientRect().width-56)<0.5,"collapsed navigation settled");})()');
         const capture = process.env.DELIVE_REVIEW_CAPTURE_DIR; if (capture) { fs.mkdirSync(capture, { recursive: true }); win.showInactive(); }
+        if (capture) {
+          await win.webContents.executeJavaScript('window.ui.open("UI Grouped Corrections")');
+          for (const width of [1440,375]) for (const theme of ['light','dark']) {
+            win.setContentSize(width,950);
+            await win.webContents.executeJavaScript('(async()=>{const u=window.ui; await u.theme('+JSON.stringify(theme)+'); await u.wait(()=>innerWidth==='+width+',"grouped width"); await u.wait(()=>document.querySelector("[data-correction-group]"),"grouped summary ready"); const g=document.querySelector("[data-correction-group]"),w=g.closest("[data-correction-workspace]"); if(g.open)g.querySelector("summary").click(); u.assert(g.querySelector("summary").textContent.includes("25 occurrences") && !g.querySelector("article").checkVisibility(),"collapsed grouped summary"); await u.wait(()=>g.scrollWidth<=g.clientWidth && g.getBoundingClientRect().right<=innerWidth,"grouped responsive layout: "+JSON.stringify({width:innerWidth,scroll:g.scrollWidth,client:g.clientWidth,right:g.getBoundingClientRect().right})); w.scrollIntoView({block:"start"});})()');
+            fs.writeFileSync(path.join(capture,'manual-grouped-'+width+'-'+theme+'.png'),(await win.webContents.capturePage()).toPNG());
+          }
+          win.setContentSize(1440,950);
+          await win.webContents.executeJavaScript('window.ui.theme("light")');
+          await win.webContents.executeJavaScript('(async()=>{const u=window.ui; await u.open("UI Multiple Matches"); await u.add(); await u.locate("alpha"); await u.locate("alpha",2); u.input(u.replacement(),"ALPHA"); await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));})()');
+          fs.writeFileSync(path.join(capture, 'manual-multiselect-two-preview.png'), (await win.webContents.capturePage()).toPNG());
+          await win.webContents.executeJavaScript('window.ui.click("Select all matches",window.ui.dialog())');
+          fs.writeFileSync(path.join(capture, 'manual-multiselect-15-preview.png'), (await win.webContents.capturePage()).toPNG());
+          win.setContentSize(375, 950);
+          await win.webContents.executeJavaScript('(async()=>{const u=window.ui; await u.wait(()=>innerWidth===375,"mobile editor resize"); const d=u.dialog(); u.assert(d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().left>=0 && d.getBoundingClientRect().right<=innerWidth,"mobile multi editor overflow"); u.assert(u.button("Save and apply",d).getClientRects().length && d.textContent.includes("15 locations to change"),"mobile editor lost count or save"); await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));})()');
+          fs.writeFileSync(path.join(capture, 'manual-multiselect-375-preview.png'), (await win.webContents.capturePage()).toPNG());
+          await win.webContents.executeJavaScript('window.ui.click("Cancel",window.ui.dialog())');
+          win.setContentSize(1440, 950);
+        }
         for (const width of [1440, 1024, 768, 375]) { win.setContentSize(width, 950); for (const theme of ['light', 'dark']) {
           results.push(await win.webContents.executeJavaScript(theme === 'light' ? ${JSON.stringify(layout('light'))} : ${JSON.stringify(layout('dark'))}));
           if (width === 1440 && theme === 'light') {

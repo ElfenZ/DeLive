@@ -51,17 +51,21 @@ Configure the OpenAI-compatible endpoint for AI features:
 
 ### Meeting Context
 
-Meeting context is a reusable, credential-free input for transcription and AI correction:
+Edit meeting backgrounds and topic-specific terms in the topic dialog, under **Recognition and correction context**. The short topic description remains separate.
 
 | Field | Behavior |
 |-------|----------|
-| **Meeting background** | Topic, domain, product, and technical facts; limited to 4,000 Unicode code points |
-| **Correction guidance** | AI-only correction preferences; limited to 2,000 Unicode code points |
+| **Topic background** | Domain, product, and technical facts; limited to 4,000 Unicode code points per topic |
+| **Correction preferences** | Global, AI-only word-level preferences; limited to 2,000 Unicode code points. The fixed ASR-error policy takes priority; this is not paragraph formatting |
 | **Use for AI correction** | Enabled by default; adds bounded JSON reference data without changing the fixed Patch protocol |
 | **Send to Soniox** | Disabled by default; sends background and enabled glossary targets as Soniox context |
-| **Glossary** | Supports known `source -> target` mappings and target-only candidate terms |
+| **Glossary** | Global terms apply across topics; topic terms cover specialized vocabulary. Both support `source -> target` mappings and target-only candidates |
 
-Recording and file-transcription screens provide a one-shot context editor. Each task can inherit the global context, override it, or clear it. The effective context is frozen when the task starts, so later settings changes do not alter reconnects or automatic correction.
+For each selected topic, background and enabled terms independently inherit from the nearest ancestor with a nonempty value. Multiple topics combine after inheritance; shared ancestor data is included once. The default-save topic has priority, then selection order. Topic mappings override conflicting global mappings. Conflicts and budget omissions appear in the read-only context preview rather than blocking recording.
+
+Recording and file-transcription screens show a read-only preview instead of a one-shot editor. With no topic selected, only global terms and AI preferences apply. Soniox prioritizes terms and omits whole background blocks when its context budget is reached; other ASR providers do not receive this context. Both destination switches remain independent.
+
+ASR context freezes when a task starts, including reconnects and file-task recovery. Every new AI correction run resolves the session's current topic links and current topic settings; an already-started correction retains its own snapshot. Updating a topic or linking it after the meeting therefore affects **Redetect**, not previous results. Topic backgrounds are excluded from REST/MCP topic listings. Legacy global backgrounds remain stored with a copy-to-topic migration hint; they are not automatically assigned to any topic.
 
 ### Open API
 

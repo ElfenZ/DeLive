@@ -3,6 +3,7 @@ import type {
   CorrectionPatchSafetyLimits,
   CorrectionShardPlan,
   ModelCorrectionPatch,
+  ManualCorrectionBatchEdit,
   ManualCorrectionEdit,
   ResolvedCorrectionPatch,
 } from '../types'
@@ -390,6 +391,171 @@ export class CorrectionConflictError extends Error {
   }
 }
 
+export function applyManualCorrectionBatchEdit(
+  transcript: string,
+  patches: ResolvedCorrectionPatch[],
+  batch: ManualCorrectionBatchEdit,
+  sourceHash: string,
+  newPatchIds: readonly string[] | (() => string),
+  state: 'proposed' | 'applied',
+  limits: CorrectionPatchSafetyLimits = DEFAULT_CORRECTION_PATCH_LIMITS,
+): ResolvedCorrectionPatch[] {
+  const edits = batch.edits
+  if (!edits.length) throw new Error('correction-batch-empty')
+  if (edits.filter((edit) => edit.patchId).length > 1) throw new Error('multiple-patch-identity-bindings')
+  if (edits.filter((edit) => edit.recoveredFromPatchId).length > 1) throw new Error('rejected-patch-already-recovered')
+
+  const boundaries = graphemeBoundarySet(transcript)
+  const operations = edits.map((edit) => edit.sourceText
+    ? edit.replacement ? 'replace' as const : 'delete' as const
+    : 'insert' as const)
+  const provisionals: ResolvedCorrectionPatch[] = edits.map((edit, index) => ({
+    id: `provisional-${index}`,
+    shardId: 'manual',
+    op: operations[index],
+    sourceStart: edit.sourceStart,
+    sourceEnd: edit.sourceEnd,
+    sourceText: edit.sourceText,
+    replacement: edit.replacement,
+    sourceTextHash: sourceHash,
+    category: 'asr-substitution',
+    reason: 'Manual correction',
+    state: 'proposed',
+    origin: 'manual',
+    locationVerified: true,
+  }))
+  for (const provisional of provisionals) {
+    const error = validateResolvedPatchWithBoundaries(transcript, provisional, sourceHash, limits, boundaries)
+    if (error) throw new Error(error)
+  }
+  for (let left = 0; left < provisionals.length; left += 1) {
+    for (let right = left + 1; right < provisionals.length; right += 1) {
+      const first = provisionals[left]
+      const second = provisionals[right]
+      if (first.sourceStart === second.sourceStart && first.sourceEnd === second.sourceEnd) {
+        throw new Error('duplicate-edit-range')
+      }
+      if (patchesConflict(first, second)) throw new Error('overlapping-edit-ranges')
+    }
+  }
+
+  const identityEdit = edits.find((edit) => edit.patchId)
+  const current = identityEdit ? patches.find((patch) => patch.id === identityEdit.patchId) : undefined
+  if (identityEdit && (!current || current.state === 'rejected')) throw new Error('patch-not-editable')
+  if (current) {
+    if (current.sourceTextHash !== sourceHash) throw new Error('source-hash-mismatch')
+    if (transcript.slice(current.sourceStart, current.sourceEnd) !== current.sourceText) throw new Error('source-mismatch')
+  }
+
+  const recoveryEdit = edits.find((edit) => edit.recoveredFromPatchId)
+  const rejected = recoveryEdit ? patches.find((patch) => patch.id === recoveryEdit.recoveredFromPatchId) : undefined
+  if (recoveryEdit && (!rejected || rejected.state !== 'rejected')) throw new Error('rejected-patch-not-found')
+  const linkedRecovery = rejected ? patches.find((patch) => patch.recoveredFromPatchId === rejected.id) : undefined
+  if (linkedRecovery && recoveryEdit!.patchId !== linkedRecovery.id) throw new Error('rejected-patch-already-recovered')
+
+  const ordered = edits
+    .map((_, index) => index)
+    .sort((left, right) => edits[left].sourceStart - edits[right].sourceStart
+      || edits[left].sourceEnd - edits[right].sourceEnd
+      || left - right)
+
+  let identityPosition = -1
+  if (current) {
+    const selected = ordered.findIndex((index) => {
+      const edit = edits[index]
+      return edit.sourceStart === current.sourceStart && edit.sourceEnd === current.sourceEnd
+    })
+    identityPosition = selected >= 0 ? selected : 0
+  }
+  let recoveryPosition = -1
+  if (rejected && !linkedRecovery) {
+    const reliable = rejected.locationVerified
+      ? ordered.findIndex((index) => edits[index].sourceStart === rejected.sourceStart && edits[index].sourceEnd === rejected.sourceEnd)
+      : -1
+    recoveryPosition = reliable >= 0 ? reliable : 0
+  }
+  if (rejected) {
+    const binding = linkedRecovery ? recoveryEdit! : edits[ordered[recoveryPosition]]
+    if (rejected.locationVerified && rejected.sourceStart === binding.sourceStart && rejected.sourceEnd === binding.sourceEnd) {
+      if (rejected.sourceTextHash !== sourceHash) throw new Error('source-hash-mismatch')
+      if (transcript.slice(rejected.sourceStart, rejected.sourceEnd) !== rejected.sourceText) throw new Error('source-mismatch')
+    }
+  }
+
+  let freshIndex = 0
+  const allocatePatchId = (): string => {
+    if (typeof newPatchIds === 'function') return newPatchIds()
+    const id = newPatchIds[freshIndex]
+    freshIndex += 1
+    if (!id) throw new Error('missing-new-patch-id')
+    return id
+  }
+
+  const replacedIds = new Set<string>()
+  const targets: ResolvedCorrectionPatch[] = ordered.map((editIndex, position) => {
+    const edit = edits[editIndex]
+    const identity = position === identityPosition && current ? current : undefined
+    const sameRange = identity || patches.find((patch) => patch.state !== 'rejected'
+      && patch.sourceStart === edit.sourceStart && patch.sourceEnd === edit.sourceEnd)
+    const carriesRecovery = Boolean(rejected) && (linkedRecovery
+      ? position === identityPosition
+      : position === recoveryPosition)
+    if (sameRange) replacedIds.add(sameRange.id)
+    return {
+      ...sameRange,
+      id: identity ? identity.id : sameRange?.id || allocatePatchId(),
+      shardId: sameRange?.shardId || 'manual',
+      op: operations[editIndex],
+      sourceStart: edit.sourceStart,
+      sourceEnd: edit.sourceEnd,
+      sourceText: edit.sourceText,
+      replacement: edit.replacement,
+      sourceTextHash: sourceHash,
+      category: sameRange?.category || (carriesRecovery ? rejected?.category : undefined) || 'asr-substitution',
+      reason: sameRange?.reason || (carriesRecovery ? rejected?.reason : undefined) || 'Manual correction',
+      state,
+      origin: 'manual',
+      locationVerified: true,
+      rejectionReason: undefined,
+      recoveredFromPatchId: carriesRecovery && rejected ? rejected.id : sameRange?.recoveredFromPatchId,
+    }
+  })
+
+  const conflicting = new Map<string, ResolvedCorrectionPatch>()
+  for (const target of targets) {
+    for (const patch of patches) {
+      if (replacedIds.has(patch.id)) continue
+      if (patch.state !== 'applied' && patch.state !== 'proposed') continue
+      if (patchesConflict(patch, target)) conflicting.set(patch.id, patch)
+    }
+  }
+  const conflicts = patches.filter((patch) => conflicting.has(patch.id))
+  const next = patches
+    .filter((patch) => !replacedIds.has(patch.id))
+    .map((patch) => conflicting.has(patch.id) ? { ...patch, state: 'reverted' as const } : patch)
+    .concat(targets)
+
+  const active = next.filter((patch) => patch.state === 'proposed' || patch.state === 'applied')
+  const shardCounts = new Map<string, number>()
+  for (const item of active) {
+    const count = (shardCounts.get(item.shardId) || 0) + 1
+    if (count > limits.maxPatchesPerShard) throw new Error('patch-count-limit')
+    shardCounts.set(item.shardId, count)
+    const validationError = validateResolvedPatchWithBoundaries(transcript, item, sourceHash, limits, boundaries)
+    if (validationError) throw new Error(validationError)
+  }
+  if (partitionCorrectionPatchConflicts(active).rejected.length) throw new Error('patch-conflict')
+  const safetyError = validateCorrectionPatchSet(transcript, next, limits)
+  if (safetyError) throw new Error(safetyError)
+
+  const confirmed = new Set([
+    ...(batch.confirmedConflictIds || []),
+    ...edits.flatMap((edit) => edit.confirmedConflictIds || []),
+  ])
+  if (conflicts.some((patch) => !confirmed.has(patch.id))) throw new CorrectionConflictError(conflicts)
+  return next
+}
+
 export function applyManualCorrectionEdit(
   transcript: string,
   patches: ResolvedCorrectionPatch[],
@@ -399,65 +565,15 @@ export function applyManualCorrectionEdit(
   state: 'proposed' | 'applied',
   limits: CorrectionPatchSafetyLimits = DEFAULT_CORRECTION_PATCH_LIMITS,
 ): ResolvedCorrectionPatch[] {
-  const current = edit.patchId ? patches.find((patch) => patch.id === edit.patchId) : undefined
-  if (edit.patchId && (!current || current.state === 'rejected')) throw new Error('patch-not-editable')
-  if (current) {
-    if (current.sourceTextHash !== sourceHash) throw new Error('source-hash-mismatch')
-    if (transcript.slice(current.sourceStart, current.sourceEnd) !== current.sourceText) throw new Error('source-mismatch')
-  }
-  const rejected = edit.recoveredFromPatchId ? patches.find((patch) => patch.id === edit.recoveredFromPatchId) : undefined
-  if (edit.recoveredFromPatchId && (!rejected || rejected.state !== 'rejected')) throw new Error('rejected-patch-not-found')
-  if (rejected && patches.some((patch) => patch.recoveredFromPatchId === rejected.id && patch.id !== edit.patchId)) {
-    throw new Error('rejected-patch-already-recovered')
-  }
-  if (rejected?.locationVerified && rejected.sourceStart === edit.sourceStart && rejected.sourceEnd === edit.sourceEnd) {
-    if (rejected.sourceTextHash !== sourceHash) throw new Error('source-hash-mismatch')
-    if (transcript.slice(rejected.sourceStart, rejected.sourceEnd) !== rejected.sourceText) throw new Error('source-mismatch')
-  }
-  // Same canonical range edits update one item rather than stacking effective patches.
-  const sameRange = current || patches.find((patch) => patch.state !== 'rejected'
-    && patch.sourceStart === edit.sourceStart && patch.sourceEnd === edit.sourceEnd)
-  const patch: ResolvedCorrectionPatch = {
-    ...sameRange,
-    id: sameRange?.id || newPatchId,
-    shardId: sameRange?.shardId || 'manual',
-    op: edit.sourceText ? edit.replacement ? 'replace' : 'delete' : 'insert',
-    sourceStart: edit.sourceStart,
-    sourceEnd: edit.sourceEnd,
-    sourceText: edit.sourceText,
-    replacement: edit.replacement,
-    sourceTextHash: sourceHash,
-    category: sameRange?.category || rejected?.category || 'asr-substitution',
-    reason: sameRange?.reason || rejected?.reason || 'Manual correction',
+  return applyManualCorrectionBatchEdit(
+    transcript,
+    patches,
+    { edits: [edit], confirmedConflictIds: edit.confirmedConflictIds },
+    sourceHash,
+    [newPatchId],
     state,
-    origin: 'manual',
-    locationVerified: true,
-    rejectionReason: undefined,
-    recoveredFromPatchId: rejected?.id || sameRange?.recoveredFromPatchId,
-  }
-  const error = validateResolvedCorrectionPatch(transcript, patch, sourceHash, limits)
-  if (error) throw new Error(error)
-  const conflicts = patches.filter((item) => item.id !== patch.id
-    && (item.state === 'applied' || item.state === 'proposed') && patchesConflict(item, patch))
-  const confirmed = new Set(edit.confirmedConflictIds || [])
-  const conflictIds = new Set(conflicts.map((item) => item.id))
-  const next = patches.filter((item) => item.id !== patch.id).map((item) => conflictIds.has(item.id)
-    ? { ...item, state: 'reverted' as const } : item)
-  next.push(patch)
-  const active = next.filter((item) => item.state === 'proposed' || item.state === 'applied')
-  const shardCounts = new Map<string, number>()
-  for (const item of active) {
-    const count = (shardCounts.get(item.shardId) || 0) + 1
-    if (count > limits.maxPatchesPerShard) throw new Error('patch-count-limit')
-    shardCounts.set(item.shardId, count)
-    const validationError = validateResolvedCorrectionPatch(transcript, item, sourceHash, limits)
-    if (validationError) throw new Error(validationError)
-  }
-  if (partitionCorrectionPatchConflicts(active).rejected.length) throw new Error('patch-conflict')
-  const safetyError = validateCorrectionPatchSet(transcript, next, limits)
-  if (safetyError) throw new Error(safetyError)
-  if (conflicts.some((item) => !confirmed.has(item.id))) throw new CorrectionConflictError(conflicts)
-  return next
+    limits,
+  )
 }
 
 export function validateCorrectionPatchSet(

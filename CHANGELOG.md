@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2.5.13 Topic Context Test Build / 主题上下文测试版（未发布）
+- Split long same-speaker runs into readable segments at sentence ends (pause of 2 s or more, or 300+ characters) for live recording, review and file transcription (Soniox, ElevenLabs). Previously a speaker who never changed, or a provider that returns no speaker, produced one segment for the whole recording. Saved records keep their existing segments.
+- 实时录制、回看和文件转写（Soniox、ElevenLabs）在句末处按停顿（2 秒以上）或长度（300 字以上）拆分同一说话人的长段。之前说话人始终不变，或服务不返回说话人时，整场录音会合成一个大段。已保存的记录保持原有分段。
+- New Topic can set the automatic export directory up front. The native picker keeps the path in the main process; the topic is bound to it only after it is created, and a failure never undoes the topic.
+- 新建主题时即可指定自动导出目录。路径由原生选择框产生并留在主进程，主题创建后才绑定，绑定失败不会撤销已创建的主题。
+- Move meeting backgrounds and specialized terms into hierarchical topics. Resolve nearest nonempty background/terms independently, combine multiple topics and retain cross-topic global terms. Preview conflicts and budget omissions without blocking recording.
+- 会议背景和专属术语移入主题，背景与术语分别向父级继承，多主题合并，全局通用术语保留；录制前只读预览冲突和预算省略，不阻断录制。
+- Freeze ASR topic context at task creation; new correction runs resolve current topic associations/settings while existing drafts retain their snapshot. Keep legacy contexts readable and private from REST/MCP listings. Summary opens Overview and AI Correction by default, with AI Analysis collapsed.
+- ASR 在任务开始时冻结主题上下文；新纠错按当前主题关联和设置解析，已有草稿仍用原快照。旧上下文兼容读取，REST/MCP 不暴露主题背景；摘要页默认展开会话概览和 AI 纠错，折叠 AI 分析。
+- Reduce startup bundle size by splitting vendor chunks and lazy-loading the review desk and file transcription; the entry chunk drops from about 932 kB to about 329 kB. Refresh stale Browserslist data and pin the build target to the Electron Chromium version.
+- 拆分第三方依赖并按需加载审阅台与文件转写，入口文件由约 932 kB 降到约 329 kB；刷新过旧的 Browserslist 数据，并将构建目标对齐 Electron 的 Chromium 版本。
+- Unsigned Windows x64 installer and portable packages are built locally; no public release is implied. Live Soniox and AI accuracy were not measured.
+- 本地生成未签名 Windows x64 安装包和便携版，不代表公开发布；未实测 Soniox 与 AI 的真实准确率。
+
 ### 2.5.12 Prepared / 卡顿修复测试版（未发布）
 - Skip unchanged media/naming/job replay writes and retain unrelated normalized Session/content references during single-record metadata updates. Preserve durable write queues, rollback and correction checkpoints.
 - 不变的媒体、命名和任务状态不重复落盘；编辑单条记录不重建无关记录及内容引用，保留持久化队列、回滚与纠错检查点。

@@ -61,7 +61,7 @@ The most feature-rich provider with real-time streaming, translation, and speake
 - Speaker diarization with labeled tokens
 - Meeting-oriented endpoint sensitivity defaults to `-0.5`; explicit `0` and values from `-1` through `1` are preserved
 - Endpoint tuning affects real-time requests only; file transcription uses language strictness, diarization, and context without real-time endpoint fields
-- Meeting background and enabled glossary targets can be sent as Soniox context only when the independent Soniox destination switch is enabled
+- Selected topics supply inherited backgrounds and specialized terms, merged with global terms. Only the independent Soniox destination switch enables sending backgrounds and target terms; source forms, notes and AI preferences are never sent. Terms take budget priority over whole background blocks, and omissions are shown in the context preview
 - Audio format: `auto` (WebM/Opus from MediaRecorder)
 
 ## Volcengine (火山引擎)

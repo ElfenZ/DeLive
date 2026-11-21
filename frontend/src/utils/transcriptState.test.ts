@@ -40,6 +40,60 @@ describe('transcriptState', () => {
     ])
   })
 
+  describe('same-speaker segment splitting', () => {
+    const token = (text: string, startMs: number, endMs: number, speaker: string | undefined = '1') => (
+      { text, isFinal: true, startMs, endMs, speaker, language: 'zh' }
+    )
+
+    it('splits one speaker at a sentence end after a long pause', () => {
+      const tokens = [
+        token('第一句。', 0, 1000),
+        token('第二句', 4000, 5000),
+      ]
+
+      const segments = buildSegmentsFromTokens(tokens)
+      expect(segments.map((segment) => segment.text)).toEqual(['第一句。', '第二句'])
+      expect(segments[1].startMs).toBe(4000)
+      expect(segments.every((segment) => segment.speakerId === '1')).toBe(true)
+    })
+
+    it('does not split on a pause that is not at a sentence end', () => {
+      const tokens = [token('没说完，', 0, 1000), token('接着说', 9000, 10000)]
+      expect(buildSegmentsFromTokens(tokens)).toHaveLength(1)
+    })
+
+    it('does not split a sentence end followed by a short pause', () => {
+      const tokens = [token('一句。', 0, 1000), token('又一句', 1500, 2500)]
+      expect(buildSegmentsFromTokens(tokens)).toHaveLength(1)
+    })
+
+    it('caps a long continuous run at the next sentence end without a pause', () => {
+      const tokens = [
+        token('字'.repeat(300) + '。', 0, 1000),
+        token('后文', 1000, 2000),
+      ]
+      expect(buildSegmentsFromTokens(tokens).map((segment) => segment.text.length)).toEqual([301, 2])
+    })
+
+    it('keeps segments contiguous so they rebuild the transcript exactly', () => {
+      const tokens = [
+        token('A。', 0, 500),
+        token(' B。', 4000, 4500),
+        token('C', 9000, 9500, '2'),
+        token('D。', 9500, 10000, '2'),
+        token('E', 14000, 14500, '2'),
+      ]
+      const segments = buildSegmentsFromTokens(tokens)
+      expect(segments.map((segment) => segment.text).join('')).toBe(tokens.map((t) => t.text).join(''))
+      expect(segments.map((segment) => segment.speakerId)).toEqual(['1', '1', '2', '2'])
+    })
+
+    it('splits tokens that carry no speaker at the same sentence boundaries', () => {
+      const tokens = [token('一句。', 0, 1000, undefined), token('二句', 5000, 6000, undefined)]
+      expect(buildSegmentsFromTokens(tokens)).toHaveLength(2)
+    })
+  })
+
   it('applies token events into a unified runtime state', () => {
     const initial = createEmptyTranscriptRuntimeState()
 

@@ -28,7 +28,7 @@ export function SummaryTab({ session }: SummaryTabProps) {
   const { t } = useUIStore()
   const p = t.preview as Record<string, unknown>
   const [expandedSections, setExpandedSections] = useState<Set<SectionId>>(
-    new Set(['overview', 'ai']),
+    new Set(['overview', 'correction']),
   )
 
   const toggleSection = (id: SectionId) => {
@@ -55,6 +55,7 @@ export function SummaryTab({ session }: SummaryTabProps) {
               <button
                 type="button"
                 onClick={() => toggleSection(id)}
+                aria-expanded={isExpanded}
                 className="flex w-full items-center gap-3 px-6 py-3.5 text-sm font-medium text-foreground transition-colors hover:bg-accent/50"
               >
                 {isExpanded ? (

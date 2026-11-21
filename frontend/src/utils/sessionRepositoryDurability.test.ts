@@ -39,7 +39,7 @@ describe('durable Session mutations', () => {
     expect(result[0]).toMatchObject({ projectIds: ['other'], postProcess: { summary: 'Concurrent summary' }, transcript: 'body' })
   })
 
-  it('manual publication waits for strict persistence, preserves metadata, survives reload, and retries after disk failure', async () => {
+  it('manual batch publication waits for one strict commit, preserves metadata, survives reload, and retries after disk failure', async () => {
     vi.stubGlobal('window', { electronAPI: undefined })
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
     const source = { ...original, status: 'completed' as const, transcript: '需要侍应新的工作。'.repeat(4) }
@@ -50,13 +50,15 @@ describe('durable Session mutations', () => {
     useSessionStore.setState({ sessions: (await sessionRepository.loadForLaunch()).sessions, correctionInFlight: {} })
     const expected = { target: 'new' as const, revision: 0, baseTranscriptHash: await sha256Utf8(source.transcript) }
     const edit = { sourceStart: 2, sourceEnd: 4, sourceText: '侍应', replacement: '适应' }
+    const secondStart = source.transcript.indexOf('侍应', edit.sourceEnd)
+    const batch = { edits: [edit, { ...edit, sourceStart: secondStart, sourceEnd: secondStart + 2 }] }
     storage.upsertSessionStrict.mockRejectedValueOnce(new Error('disk quota'))
-    await expect(useSessionStore.getState().saveSessionManualCorrection(source.id, edit, expected)).rejects.toThrow('disk quota')
+    await expect(useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, batch, expected)).rejects.toThrow('disk quota')
     expect(useSessionStore.getState().sessions[0].correction?.published).toBeUndefined()
     expect(sessionRepository.getSessionsSnapshot()[0].correction?.published).toBeUndefined()
     let commit!: () => void
     storage.upsertSessionStrict.mockImplementationOnce(() => new Promise<void>((resolve) => { commit = resolve }))
-    const write = useSessionStore.getState().saveSessionManualCorrection(source.id, edit, expected)
+    const write = useSessionStore.getState().saveSessionManualCorrectionBatch(source.id, batch, expected)
     await vi.waitFor(() => expect(storage.upsertSessionStrict).toHaveBeenCalledTimes(2))
     expect(useSessionStore.getState().sessions[0].correction?.published).toBeUndefined()
     expect(sessionRepository.getSessionsSnapshot()[0].correction?.published).toBeUndefined()
@@ -64,6 +66,8 @@ describe('durable Session mutations', () => {
     commit()
     await write
     const saved = sessionRepository.getSessionsSnapshot()[0]
+    expect(storage.upsertSessionStrict).toHaveBeenCalledTimes(2)
+    expect(saved.correction?.published?.patches).toHaveLength(2)
     expect(saved).toMatchObject({ title: 'Concurrent title', transcript: source.transcript, correction: { published: { revision: 1, model: 'manual' } } })
     storage.getSessions.mockResolvedValue([saved])
     expect((await sessionRepository.loadForLaunch()).sessions[0].correction?.published?.patches[0].origin).toBe('manual')

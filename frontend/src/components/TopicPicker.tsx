@@ -3,6 +3,7 @@ import { FolderOpen, Plus } from 'lucide-react'
 import { useUIStore } from '../stores/uiStore'
 import { useTopicStore } from '../stores/topicStore'
 import { TopicDialog } from './TopicDialog'
+import { bindTopicExportDirectory } from '../utils/topicExportDirectory'
 
 export function TopicPicker() {
   const { t } = useUIStore()
@@ -74,9 +75,10 @@ export function TopicPicker() {
       <TopicDialog
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
-        onSave={(name, emoji, description, parentId) => {
-          const newTopic = addTopic(name, emoji, description, parentId)
+        onSave={(name, emoji, description, parentId, context, exportDirectoryToken) => {
+          const newTopic = addTopic(name, emoji, description, parentId, context)
           setActiveProjects([...activeProjectIds, newTopic.id], defaultSaveProjectId || newTopic.id)
+          void bindTopicExportDirectory(exportDirectoryToken, newTopic.id, t.topics.exportDirectoryBindFailed)
         }}
       />
     </div>

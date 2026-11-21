@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MeetingContextOverride } from '../types'
 import type { ReactElement } from 'react'
+import type { Topic } from '../types'
 
 const runtime = vi.hoisted(() => ({
   acquire: vi.fn(), captureStart: vi.fn(), captureStop: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), resolve: vi.fn(),
@@ -49,7 +49,19 @@ vi.mock('../services/providerSession', () => ({ ProviderSessionManager: class {
   resetTimestampTracking() {}
 } }))
 
-describe('recording start acknowledgement and one-shot context consumption', () => {
+const topics: Topic[] = [
+  {
+    id: 'parent', name: 'Parent topic', emoji: '📁', createdAt: 1, updatedAt: 1,
+    context: { background: 'Parent background', glossary: [{ id: 'p1', source: 'difine', target: 'Dify' }] },
+  },
+  { id: 'child', name: 'Child topic', emoji: '📄', parentId: 'parent', createdAt: 1, updatedAt: 1 },
+  {
+    id: 'other', name: 'Other topic', emoji: '📄', createdAt: 1, updatedAt: 1,
+    context: { background: 'Other background' },
+  },
+]
+
+describe('recording start acknowledgement and topic-scoped context freezing', () => {
   beforeEach(async () => {
     vi.resetModules()
     vi.clearAllMocks()
@@ -77,36 +89,62 @@ describe('recording start acknowledgement and one-shot context consumption', () 
   })
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-  const override: MeetingContextOverride = { mode: 'override', config: { background: 'One-shot meeting' } }
-
   it('returns false on source cancellation without connecting or allocating a session', async () => {
     const { useASR } = await import('./useASR')
     const { useSessionStore } = await import('../stores/sessionStore')
     runtime.acquire.mockRejectedValueOnce(new DOMException('cancelled', 'NotAllowedError'))
-    expect(await useASR().startRecording(override)).toBe(false)
+    expect(await useASR().startRecording()).toBe(false)
     expect(runtime.connect).not.toHaveBeenCalled()
     expect(useSessionStore.getState().currentSessionId).toBeNull()
     expect(useSessionStore.getState().recordingState).toBe('idle')
   })
-  it('acknowledges success only after source selection, connection and capture; freezes the supplied context', async () => {
+  it('acknowledges success only after source selection, connection and capture; freezes the topic-derived context', async () => {
     const order: string[] = []
     runtime.acquire.mockImplementationOnce(async () => { order.push('source'); return {} })
     runtime.connect.mockImplementationOnce(async () => { order.push('connect') })
     runtime.captureStart.mockImplementationOnce(async () => { order.push('capture') })
     const { useASR } = await import('./useASR')
     const { useSessionStore } = await import('../stores/sessionStore')
-    expect(await useASR({ onStarted: () => order.push('started') }).startRecording(override)).toBe(true)
+    const { useTopicStore } = await import('../stores/topicStore')
+    useTopicStore.setState({ topics, activeProjectIds: ['child'], defaultSaveProjectId: 'child' })
+    expect(await useASR({ onStarted: () => order.push('started') }).startRecording()).toBe(true)
     expect(order).toEqual(['source', 'connect', 'capture', 'started'])
     expect(useSessionStore.getState().recordingState).toBe('recording')
-    expect(runtime.resolve.mock.calls[0][2].background).toBe('One-shot meeting')
-    expect(await useASR().startRecording(override)).toBe(false)
+    const frozen = runtime.resolve.mock.calls[0][2]
+    expect(frozen.schemaVersion).toBe(2)
+    expect(frozen.topicBackgrounds).toEqual([
+      { topicId: 'child', topicName: 'Child topic', resolvedFromId: 'parent', background: 'Parent background' },
+    ])
+    expect(frozen.glossary).toEqual([{ id: 'parent:p1', source: 'difine', target: 'Dify', enabled: true }])
+    expect(frozen).not.toHaveProperty('background')
+    const persisted = useSessionStore.getState().sessions[0].meetingContext
+    expect(persisted?.topicBackgrounds).toEqual(frozen.topicBackgrounds)
+    expect(await useASR().startRecording()).toBe(false)
+  })
+  it('re-derives the topic snapshot on each start attempt instead of reusing an earlier context', async () => {
+    const { useASR } = await import('./useASR')
+    const { useSessionStore } = await import('../stores/sessionStore')
+    const { useTopicStore } = await import('../stores/topicStore')
+    useTopicStore.setState({ topics, activeProjectIds: ['child'], defaultSaveProjectId: null })
+    runtime.connect.mockRejectedValueOnce(new Error('failed connection'))
+    const asr = useASR()
+    expect(await asr.startRecording()).toBe(false)
+    expect(useSessionStore.getState().recordingState).toBe('idle')
+    useTopicStore.setState({ activeProjectIds: ['other'] })
+    expect(await asr.startRecording()).toBe(true)
+    const first = runtime.resolve.mock.calls[0][2]
+    const second = runtime.resolve.mock.calls[1][2]
+    expect(first.topicBackgrounds[0].background).toBe('Parent background')
+    expect(second.topicBackgrounds[0]).toEqual(
+      { topicId: 'other', topicName: 'Other topic', resolvedFromId: 'other', background: 'Other background' },
+    )
   })
   it('returns false on connection failure and restores idle rather than acknowledging a start', async () => {
     const { useASR } = await import('./useASR')
     const { useSessionStore } = await import('../stores/sessionStore')
     runtime.connect.mockRejectedValueOnce(new Error('failed connection'))
     const started = vi.fn()
-    expect(await useASR({ onStarted: started }).startRecording(override)).toBe(false)
+    expect(await useASR({ onStarted: started }).startRecording()).toBe(false)
     expect(started).not.toHaveBeenCalled()
     expect(runtime.captureStop).toHaveBeenCalled()
     expect(runtime.disconnect).toHaveBeenCalled()
@@ -123,38 +161,31 @@ describe('recording start acknowledgement and one-shot context consumption', () 
     }
     return undefined
   }
-  async function controlHarness(startRecording: () => Promise<boolean>) {
-    runtime.states = [false, override]
+
+  it('starts recording from the controls and tolerates cancellation without an override argument', async () => {
+    runtime.states = [false]
     const { RecordingControls } = await import('../components/RecordingControls')
     const { useUIStore } = await import('../stores/uiStore')
-    const tree = RecordingControls({ startRecording, onError: vi.fn(), pauseRecording: async () => {}, resumeRecording: async () => {}, stopRecording: async () => null })
+    const cancelled = vi.fn(async () => false)
+    const tree = RecordingControls({ startRecording: cancelled, onError: vi.fn(), pauseRecording: async () => {}, resumeRecording: async () => {}, stopRecording: async () => null })
     const start = findElement(tree, (element) => element.props['aria-label'] === useUIStore.getState().t.recording.startRecording)
     expect(start).toBeTruthy()
-    return start!.props.onClick as () => void
-  }
-  it('retains one-shot input on cancel/failure and consumes it only after success', async () => {
-    const cancelled = vi.fn(async () => false)
-    const click = await controlHarness(cancelled)
-    click()
+    ;(start!.props.onClick as () => void)()
     await Promise.resolve()
-    expect(runtime.states[1]).toBe(override)
-    expect(runtime.setters[1]).not.toHaveBeenCalled()
-    runtime.stateIndex = 0
-    const start = vi.fn(async () => true)
-    const clickSuccess = await controlHarness(start)
-    clickSuccess()
-    await Promise.resolve()
-    expect(start).toHaveBeenCalledWith(override)
-    expect(runtime.states[1]).toEqual({ mode: 'inherit' })
+    expect(cancelled).toHaveBeenCalledWith()
   })
-  it('does not clear a newer context entered while startup is pending', async () => {
-    let finish!: (value: boolean) => void
-    const click = await controlHarness(() => new Promise((resolve) => { finish = resolve }))
-    click()
-    const newer = { mode: 'clear' }
-    runtime.states[1] = newer
-    finish(true)
+
+  it('starts recording from the controls only through the no-argument hook contract', async () => {
+    runtime.states = [false]
+    const { RecordingControls } = await import('../components/RecordingControls')
+    const { useUIStore } = await import('../stores/uiStore')
+    const start = vi.fn(async () => true)
+    const tree = RecordingControls({ startRecording: start, onError: vi.fn(), pauseRecording: async () => {}, resumeRecording: async () => {}, stopRecording: async () => null })
+    const button = findElement(tree, (element) => element.props['aria-label'] === useUIStore.getState().t.recording.startRecording)
+    expect(button).toBeTruthy()
+    ;(button!.props.onClick as () => void)()
     await Promise.resolve()
-    expect(runtime.states[1]).toBe(newer)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(start.mock.calls[0]).toEqual([])
   })
 })
