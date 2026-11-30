@@ -54,11 +54,14 @@ jobs:
       - name: Lint frontend
         run: npm run lint:frontend
 
-      - name: Run frontend tests
-        run: npm run test:frontend
+      - name: Prepare FFmpeg runtime
+        run: npm run prepare:ffmpeg-runtime -- --target win-x64
 
       - name: Verify build
         run: npm run build
+
+      - name: Run frontend tests
+        run: npm run test:frontend
 
   build:
     needs: quality
