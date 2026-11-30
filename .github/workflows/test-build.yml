@@ -76,7 +76,7 @@ jobs:
           - os: windows-latest
             platform: win
             ffmpeg_targets: --target win-x64
-          - os: macos-latest
+          - os: macos-15-intel
             platform: mac
             ffmpeg_targets: --target mac-x64 --target mac-arm64
           - os: ubuntu-latest
