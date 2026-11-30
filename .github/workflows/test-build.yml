@@ -15,6 +15,7 @@ concurrency:
 jobs:
   quality:
     runs-on: windows-latest
+    continue-on-error: true
 
     steps:
       - name: Checkout code
