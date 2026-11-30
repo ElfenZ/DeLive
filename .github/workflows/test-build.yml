@@ -60,10 +60,13 @@ jobs:
         include:
           - os: windows-latest
             platform: win
+            ffmpeg_targets: --target win-x64
           - os: macos-latest
             platform: mac
+            ffmpeg_targets: --target mac-x64 --target mac-arm64
           - os: ubuntu-latest
             platform: linux
+            ffmpeg_targets: --target linux-x64
 
     runs-on: ${{ matrix.os }}
 
@@ -93,6 +96,9 @@ jobs:
       - name: Install server dependencies
         run: npm ci
         working-directory: ./server
+
+      - name: Prepare FFmpeg runtime
+        run: npm run prepare:ffmpeg-runtime -- ${{ matrix.ffmpeg_targets }}
 
       - name: Build and Package
         run: npm run build && npx electron-builder --${{ matrix.platform }} --publish never

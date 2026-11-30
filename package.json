@@ -151,6 +151,7 @@
       ],
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "category": "public.app-category.utilities",
+      "identity": "-",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "DeLive needs microphone access for real-time audio transcription",
         "NSAudioCaptureUsageDescription": "DeLive needs to capture system audio for real-time transcription"
