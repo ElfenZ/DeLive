@@ -47,6 +47,13 @@ jobs:
         run: npm ci
         working-directory: ./mcp
 
+      - name: Use canonical temp directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci-tmp | Out-Null
+          "TEMP=C:\ci-tmp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\ci-tmp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Lint frontend
         run: npm run lint:frontend
 
