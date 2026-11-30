@@ -55,6 +55,7 @@
   "build": {
     "appId": "com.delive.app",
     "productName": "DeLive",
+    "afterSign": "scripts/adhoc-sign.cjs",
     "copyright": "Copyright © 2024 XimilalaXiang",
     "icon": "build/icon",
     "directories": {
@@ -151,7 +152,7 @@
       ],
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "category": "public.app-category.utilities",
-      "identity": "-",
+      "identity": null,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "DeLive needs microphone access for real-time audio transcription",
         "NSAudioCaptureUsageDescription": "DeLive needs to capture system audio for real-time transcription"
