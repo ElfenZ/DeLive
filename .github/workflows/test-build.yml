@@ -122,6 +122,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-${{ matrix.platform }}-${{ github.sha }}
-          path: release/*
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.deb
           if-no-files-found: error
           retention-days: 7
