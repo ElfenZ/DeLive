@@ -8,7 +8,7 @@ describe('shared main-process file storage service', () => {
   let root: string
   let service: FileStorageService
   beforeEach(async () => {
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-file-storage-'))
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-file-storage-'))
     service = new FileStorageService(path.join(root, 'userdata'))
     await service.getConfiguration()
   })

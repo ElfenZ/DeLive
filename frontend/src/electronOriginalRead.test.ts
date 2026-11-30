@@ -11,7 +11,7 @@ describe('registered original AUDIO reads on actual temporary files', () => {
   let root: string
   beforeEach(async () => {
     vi.resetModules()
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-original-read-'))
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-original-read-'))
     environment.userData = path.join(root, 'profile')
   })
   afterEach(async () => { vi.restoreAllMocks(); await fs.promises.rm(root, { recursive: true, force: true }) })

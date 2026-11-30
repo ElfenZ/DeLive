@@ -7,7 +7,7 @@ vi.mock('electron', () => ({ app: { getPath: () => env.userData } }))
 
 describe.runIf(process.platform === 'win32')('actual corrected Markdown registration and exclusive writes', () => {
   let root: string
-  beforeEach(async () => { vi.resetModules(); root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-corrected-')); env.userData = path.join(root, 'userdata') })
+  beforeEach(async () => { vi.resetModules(); root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-corrected-')); env.userData = path.join(root, 'userdata') })
   afterEach(async () => { vi.restoreAllMocks(); await fs.promises.rm(root, { recursive: true, force: true }) })
   async function setup() {
     const service = (await import('../../electron/fileStorage')).getFileStorageService()

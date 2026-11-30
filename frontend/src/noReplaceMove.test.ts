@@ -8,7 +8,7 @@ import { protectedWindowsFileOperation } from '../../electron/windowsFileHandle'
 
 describe.runIf(process.platform === 'win32')('actual Windows no-replace move adapter', () => {
   let root: string
-  beforeEach(async () => { root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-move-')) })
+  beforeEach(async () => { root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-move-')) })
   afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: true }) })
   it('moves Unicode/space/semicolon paths without shell interpretation and refuses an existing target', async () => {
     const source = path.join(root, '原件 ; 测试.wav')

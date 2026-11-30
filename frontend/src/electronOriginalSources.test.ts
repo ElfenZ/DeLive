@@ -11,7 +11,7 @@ vi.mock('../../electron/ipcSecurity', () => ({ assertMainWindowSender: vi.fn() }
 
 describe('original source preview identity and live context fences', () => {
   let root: string
-  beforeEach(async () => { vi.resetModules(); root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-original-')); environment.userData = path.join(root, 'userdata') })
+  beforeEach(async () => { vi.resetModules(); root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-original-')); environment.userData = path.join(root, 'userdata') })
   afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: true }) })
   async function setup() {
     const files = (await import('../../electron/fileStorage')).getFileStorageService()

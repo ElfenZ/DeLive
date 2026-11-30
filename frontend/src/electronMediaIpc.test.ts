@@ -6,7 +6,7 @@ import { spawnSync } from 'child_process'
 const electronMock = await vi.hoisted(async () => {
   const os = await import('os')
   const path = await import('path')
-  const userDataPath = path.join(os.tmpdir(), 'kilo', `delive-media-ipc-test-${process.pid}`)
+  const userDataPath = path.join(os.tmpdir(), `delive-media-ipc-test-${process.pid}`)
   return { userDataPath, showItemInFolder: vi.fn(), getPath: vi.fn(() => userDataPath) }
 })
 

@@ -7,7 +7,7 @@ import { spawn } from 'child_process'
 describe.runIf(process.platform === 'win32')('isolated actual Electron preload/filesystem smoke', () => {
   it('records, names, saves, migrates and renames an original without using the real profile', async () => {
     const workspace = path.resolve(__dirname, '..', '..')
-    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-desktop-smoke-'))
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-desktop-smoke-'))
     const executable = path.join(workspace, 'node_modules', 'electron', 'dist', 'electron.exe')
     const entry = path.join(root, 'smoke.cjs')
     const script = `

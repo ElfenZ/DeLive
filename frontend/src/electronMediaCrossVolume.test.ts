@@ -6,7 +6,7 @@ import { FileStorageService } from '../../electron/fileStorageService'
 
 describe.runIf(process.platform === 'win32' && fs.existsSync('D:\\'))('actual NTFS cross-volume migration', () => {
   it('copies and verifies C-volume audio on D, switches authority, then cleans only the confirmed old copy', async () => {
-    const sourceBase = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-cross-volume-'))
+    const sourceBase = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-cross-volume-'))
     // One exclusively created temporary directory; never scan or clean other D-volume contents.
     const targetParent = await fs.promises.mkdtemp('D:\\delive-migration-test-')
     try {

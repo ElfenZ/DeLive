@@ -7,7 +7,7 @@ import { spawn } from 'child_process'
 describe.runIf(process.platform === 'win32')('built review UI interactions in isolated Electron', () => {
   it('opens summaries, filters folders and tags, preserves search/date, manages topics and uses a narrow drawer', async () => {
     const workspace = path.resolve(__dirname, '../../../..')
-    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-review-ui-'))
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-review-ui-'))
     const entry = path.join(root, 'review-ui.cjs')
     const version = JSON.parse(await fs.promises.readFile(path.join(workspace, 'package.json'), 'utf8')).version
     const seed = `

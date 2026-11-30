@@ -18,7 +18,7 @@ describe('explicit native manual export', () => {
   beforeEach(async () => {
     vi.resetModules()
     native.save.mockReset()
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'manual-export-'))
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'manual-export-'))
     native.userData = path.join(root, 'profile')
     const security = await import('../../electron/ipcSecurity')
     security.registerTrustedWindow(() => main)

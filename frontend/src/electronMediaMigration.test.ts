@@ -9,7 +9,7 @@ describe('verified media root migration', () => {
   let service: FileStorageService
   let targetParent: string
   beforeEach(async () => {
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-migration-'))
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-migration-'))
     service = new FileStorageService(path.join(root, 'userdata'))
     await service.getConfiguration()
     targetParent = path.join(root, 'selected-parent')

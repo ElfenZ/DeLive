@@ -5,7 +5,7 @@ import path from 'path'
 const electronMock = await vi.hoisted(async () => {
   const os = await import('os')
   const path = await import('path')
-  const userDataPath = path.join(os.tmpdir(), 'kilo', `delive-ipc-test-${process.pid}`)
+  const userDataPath = path.join(os.tmpdir(), `delive-ipc-test-${process.pid}`)
   return { userDataPath, showItemInFolder: vi.fn(), getPath: vi.fn(() => userDataPath) }
 })
 

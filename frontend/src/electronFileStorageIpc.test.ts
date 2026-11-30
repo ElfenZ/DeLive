@@ -15,7 +15,7 @@ describe('narrow local directory IPC', () => {
   beforeEach(async () => {
     vi.resetModules()
     vi.clearAllMocks()
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-directory-ipc-'))
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-directory-ipc-'))
     electron.userData = path.join(root, 'userdata')
     electron.openPath.mockResolvedValue('')
     electron.showMessageBox.mockResolvedValue({ response: 0 })

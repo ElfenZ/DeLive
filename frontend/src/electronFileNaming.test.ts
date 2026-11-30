@@ -7,7 +7,7 @@ import { FileStorageService } from '../../electron/fileStorageService'
 describe('saved title naming and deleted-record fences', () => {
   let root: string
   let service: FileStorageService
-  beforeEach(async () => { root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-naming-')); service = new FileStorageService(path.join(root, 'userdata')); await service.getConfiguration() })
+  beforeEach(async () => { root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-naming-')); service = new FileStorageService(path.join(root, 'userdata')); await service.getConfiguration() })
   afterEach(async () => { vi.restoreAllMocks(); await fs.promises.rm(root, { recursive: true, force: true }) })
   it('uses the newest queued title after a producer lease, then only updates managed basename/revision', async () => {
     const directory = await service.sessionDirectory('record1', true)

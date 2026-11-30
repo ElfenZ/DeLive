@@ -7,7 +7,7 @@ import { spawn } from 'child_process'
 describe.runIf(process.platform === 'win32')('manual corrections in the isolated built renderer', () => {
   it('persists canonical edits, confirms conflicts/reruns and preserves old results across failure, pause, abandon and late response', async () => {
     const workspace = path.resolve(__dirname, '../../../..')
-    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kilo', 'delive-manual-ui-'))
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'delive-manual-ui-'))
     if (process.env.DELIVE_REVIEW_CAPTURE_DIR) await fs.promises.mkdir(process.env.DELIVE_REVIEW_CAPTURE_DIR, { recursive: true })
     const version = JSON.parse(await fs.promises.readFile(path.join(workspace, 'package.json'), 'utf8')).version
     const seed = `
