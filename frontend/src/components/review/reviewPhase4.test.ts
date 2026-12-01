@@ -395,6 +395,8 @@ describe.runIf(process.platform === 'win32')('built review UI interactions in is
         await win.webContents.executeJavaScript(${JSON.stringify(seed)});
         await win.loadFile(${JSON.stringify(path.join(workspace, 'frontend/dist/index.html'))});
         if (process.env.DELIVE_REVIEW_CAPTURE_DIR) win.showInactive();
+        win.setContentSize(1400, 1000);
+        await win.webContents.executeJavaScript('(async () => { for (let i = 0; i < 100 && innerWidth < 1380; i++) await new Promise(resolve => setTimeout(resolve, 20)); if (innerWidth < 1380) throw new Error("test window width is " + innerWidth + ", expected about 1400"); })()');
         const result = await win.webContents.executeJavaScript(${JSON.stringify(interactions)}).catch(error => { throw new Error('Desktop interactions: ' + error.message); });
         const resize = await win.webContents.executeJavaScript(${JSON.stringify(layout)}).catch(error => { throw new Error('Desktop resize: ' + error.message); });
         win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(resize.x), y: Math.round(resize.y) });
